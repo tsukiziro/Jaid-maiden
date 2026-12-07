@@ -37,8 +37,8 @@ import {
   saveStickerRecord,
 } from "./db.js";
 import { cleanupFile, downloadVideoWithYtDlp } from "./media.js";
-import { normalizeUserKey } from "./dmGuard.js";
-import { getWebAccountStatus, getWebPort } from "./web.js";
+import { normalizeUserKey, resolveUserContact } from "./dmGuard.js";
+import { getPublicBaseUrl, getWebAccountStatus } from "./web.js";
 
 function getQuotedMessage(msg) {
   const ctx =
@@ -237,7 +237,7 @@ export async function handleOwnerCommand({
       });
       await respond(
         `👑 *Promoted Users (${users.length}):*\n\n${lines.join("\n")}\n\n` +
-          `🔗 QR Portal: \`http://localhost:${getWebPort()}/?account=<phone>\``
+          `🔗 QR Portal: \`${getPublicBaseUrl()}/?account=<phone>\``
       );
       return;
     }
@@ -246,8 +246,9 @@ export async function handleOwnerCommand({
       const tokens = arg.split(/\s+/).filter(Boolean);
       const usePairing = tokens.some((t) => t.toLowerCase() === "pair");
       let targetPhone = tokens.find((t) => /^\+?\d{7,15}$/.test(t)) || "";
-      if (!targetPhone && !isSelfChat && chatId.endsWith("@s.whatsapp.net")) {
-        targetPhone = chatId.split("@")[0];
+      if (!targetPhone && !isSelfChat) {
+        const contact = await resolveUserContact(sock, msg, chatId);
+        targetPhone = contact.rawDigits || "";
       }
       targetPhone = targetPhone.replace(/\D/g, "");
       if (!targetPhone) {
@@ -256,21 +257,31 @@ export async function handleOwnerCommand({
       }
 
       const result = await accountManager.promoteAndStart(targetPhone, { usePairing });
-      const portalUrl = `http://localhost:${getWebPort()}/?account=${targetPhone}`;
-      await respond(
+      const portalUrl = `${getPublicBaseUrl()}/?account=${targetPhone}`;
+      const caption =
         `✅ *Promoted User:* \`${targetPhone}\`\n` +
-          `• Status: *${result.status}*\n` +
-          (result.pairingCode ? `• Pairing Code: *${result.pairingCode}*\n` : "") +
-          `• QR / Link Portal: ${portalUrl}\n\n` +
-          `_They can scan the QR or enter the pairing code in WhatsApp → Linked Devices to run ${BOT_NAME} on their account!_`
-      );
+        `• Status: *${result.status}*\n` +
+        (result.pairingCode ? `• Pairing Code: *${result.pairingCode}*\n` : "") +
+        `• QR / Link Portal: ${portalUrl}\n\n` +
+        `_Scan the QR code (or open the link / enter the pairing code) in WhatsApp → Linked Devices to run ${BOT_NAME} on their account!_`;
+
+      if (result.qrBuffer && !usePairing) {
+        if (isSelfChat || isRemoteAdmin) {
+          await sendSafe(chatId, { image: result.qrBuffer, caption }, quoteOpt);
+        } else {
+          await notifySelf({ image: result.qrBuffer, caption });
+        }
+      } else {
+        await respond(caption);
+      }
       return;
     }
 
     if (cmd === "demote") {
       let targetPhone = arg.replace(/\D/g, "");
-      if (!targetPhone && !isSelfChat && chatId.endsWith("@s.whatsapp.net")) {
-        targetPhone = chatId.split("@")[0];
+      if (!targetPhone && !isSelfChat) {
+        const contact = await resolveUserContact(sock, msg, chatId);
+        targetPhone = contact.rawDigits || "";
       }
       if (!targetPhone) {
         await respond("⚠️ Usage: `.demote <phone_with_country_code>`");

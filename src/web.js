@@ -20,6 +20,7 @@ function ensureEntry(accountId) {
       status: "initializing",
       user: null,
       qrDataUrl: null,
+      qrBuffer: null,
       pairingCode: null,
       lastEventAt: null,
       lastError: null,
@@ -32,6 +33,7 @@ export function setWebQr(accountId, qrString) {
   const entry = ensureEntry(accountId);
   if (!qrString) {
     entry.qrDataUrl = null;
+    entry.qrBuffer = null;
     return;
   }
   entry.status = "awaiting_qr";
@@ -39,6 +41,11 @@ export function setWebQr(accountId, qrString) {
   QRCode.toDataURL(qrString, { margin: 2, scale: 8 })
     .then((url) => {
       entry.qrDataUrl = url;
+    })
+    .catch(() => {});
+  QRCode.toBuffer(qrString, { margin: 2, scale: 8 })
+    .then((buf) => {
+      entry.qrBuffer = buf;
     })
     .catch(() => {});
 }
@@ -56,6 +63,7 @@ export function setWebConnectionState(accountId, status, user = null, lastError 
   if (lastError !== null) entry.lastError = lastError;
   if (status === "connected") {
     entry.qrDataUrl = null;
+    entry.qrBuffer = null;
     entry.pairingCode = null;
     entry.lastError = null;
   }
@@ -76,6 +84,25 @@ export function getWebAccountStatus(accountId) {
 
 export function getWebPort() {
   return activePort;
+}
+
+export function getPublicBaseUrl() {
+  const envUrl = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "")
+    .trim()
+    .replace(/\/+$/, "");
+  return envUrl || `http://localhost:${activePort}`;
+}
+
+export async function waitForAccountAuth(accountId, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const entry = ensureEntry(accountId);
+    if (entry.status === "connected" || entry.pairingCode || entry.qrBuffer) {
+      return entry;
+    }
+    await new Promise((r) => setTimeout(r, 350));
+  }
+  return ensureEntry(accountId);
 }
 
 export function startWebServer() {

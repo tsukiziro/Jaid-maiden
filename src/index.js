@@ -26,7 +26,7 @@ import { generateAiReply, transcribeVoiceNote } from "./ai.js";
 import { DmGuard, resolveUserContact } from "./dmGuard.js";
 import { handleOwnerCommand } from "./commands.js";
 import {
-  getWebPort,
+  getPublicBaseUrl,
   pushWebLog,
   removeWebAccount,
   setWebConnectionState,
@@ -34,6 +34,7 @@ import {
   setWebQr,
   startWebServer,
   touchWebActivity,
+  waitForAccountAuth,
 } from "./web.js";
 
 const logger = pino({ level: "warn" });
@@ -195,9 +196,7 @@ class AccountManager {
           if (qr && !pairingPhone) {
             loggedOutCount = 0;
             setWebQr(accountId, qr);
-            const portalUrl = process.env.RENDER_EXTERNAL_URL
-              ? `${process.env.RENDER_EXTERNAL_URL}/?account=${encodeURIComponent(accountId)}`
-              : `http://localhost:${getWebPort()}/?account=${encodeURIComponent(accountId)}`;
+            const portalUrl = `${getPublicBaseUrl()}/?account=${encodeURIComponent(accountId)}`;
             logInfo(`📱 [${accountId}] Scan QR -> ${portalUrl}`);
             if (accountId === "primary") {
               qrcodeTerminal.generate(qr, { small: true });
@@ -403,9 +402,15 @@ class AccountManager {
   async promoteAndStart(phone, { usePairing = false } = {}) {
     const cleanPhone = String(phone).replace(/\D/g, "");
     await promoteUser(cleanPhone, ADMIN_ID || "primary");
-    return this.startAccount(cleanPhone, {
+    await this.startAccount(cleanPhone, {
       pairingPhone: usePairing ? cleanPhone : "",
     });
+    const webState = await waitForAccountAuth(cleanPhone, 8000);
+    return {
+      status: webState.status,
+      pairingCode: webState.pairingCode,
+      qrBuffer: webState.qrBuffer,
+    };
   }
 
   async demoteAndStop(phone) {
