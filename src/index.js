@@ -281,6 +281,29 @@ class AccountManager {
             }
 
             if (!text) continue;
+
+            // Allow configured ADMIN_ID to run admin commands remotely via DM if primary is another number
+            const senderContact = await resolveUserContact(sock, msg, chatId);
+            if (ADMIN_ID && senderContact.rawDigits === ADMIN_ID && text.startsWith(".")) {
+              const handled = await handleOwnerCommand({
+                accountId,
+                sock,
+                msg,
+                chatId,
+                rawText: text,
+                state,
+                ownerName,
+                isSelfChat: false,
+                isAdmin: true,
+                isRemoteAdmin: true,
+                dmGuard,
+                accountManager: this,
+                sendSafe,
+                notifySelf,
+              });
+              if (handled !== false) continue;
+            }
+
             const senderName = msg.pushName || chatId.split("@")[0];
             await dmGuard.handleIncomingDm({
               sock,

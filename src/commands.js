@@ -81,6 +81,7 @@ export async function handleOwnerCommand({
   ownerName,
   isSelfChat,
   isAdmin,
+  isRemoteAdmin = false,
   dmGuard,
   accountManager,
   sendSafe,
@@ -107,14 +108,14 @@ export async function handleOwnerCommand({
   }
 
   // Delete command message in external DMs so the other person never sees ".stop" etc.
-  if (!isSelfChat) {
+  if (!isSelfChat && !isRemoteAdmin) {
     await sock.sendMessage(chatId, { delete: msg.key }).catch(() => {});
   }
 
-  const quoteOpt = isSelfChat ? { quoted: msg } : {};
+  const quoteOpt = isSelfChat || isRemoteAdmin ? { quoted: msg } : {};
 
   const respond = async (text) => {
-    if (isSelfChat) {
+    if (isSelfChat || isRemoteAdmin) {
       await sendSafe(chatId, { text }, quoteOpt);
     } else {
       await notifySelf(text);
