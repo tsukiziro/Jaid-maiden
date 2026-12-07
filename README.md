@@ -138,3 +138,14 @@ Send any command in **Message Yourself** (or inside a DM — DM commands auto-de
 | `.task Desc [\| Due]` / `.tasks` / `.done <id>` | Owner | Manage tasks and reminders |
 | `.savesticker <tag>` / `.sticker <tag>` / `.stickers` | Owner | Save, send, and list WhatsApp stickers |
 | `.save` / `.del` / `.info` / `.clear` | Owner | Save media to Self-Chat, delete message, inspect JID, or clear RAM history |
+
+---
+
+<div align="center">
+
+### Contact Me For Use Here
+
+[![Telegram](https://img.shields.io/badge/Telegram-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/tsukiziro)
+[![Instagram](https://img.shields.io/badge/Instagram-E4405F?style=for-the-badge&logo=instagram&logoColor=white)](https://instagram.com/tsukiziro)
+
+</div>
