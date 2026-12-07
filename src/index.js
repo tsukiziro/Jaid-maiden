@@ -209,6 +209,10 @@ class AccountManager {
             const ownerName = sock.user?.name || DEFAULT_OWNER_NAME;
             setWebConnectionState(accountId, "connected", ownerName);
             logInfo(`✅ [${BOT_NAME}:${accountId}] Connected as "${ownerName}" (${sock.user?.id})`);
+            const myPhoneJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : "";
+            const myLid = sock.user?.lid ? jidNormalizedUser(sock.user.lid) : "";
+            if (myPhoneJid) sock.presenceSubscribe(myPhoneJid).catch(() => {});
+            if (myLid) sock.presenceSubscribe(myLid).catch(() => {});
             if (accountId === "primary") {
               logInfo(`💬 Send .help in your WhatsApp Self-Chat ('Message Yourself') anytime!`);
             }
@@ -238,6 +242,22 @@ class AccountManager {
           }
         });
 
+        sock.ev.on("presence.update", ({ id, presences }) => {
+          if (!sock?.user || stopped) return;
+          const norm = id ? jidNormalizedUser(id) : "";
+          const myPhoneJid = sock.user.id ? jidNormalizedUser(sock.user.id) : "";
+          const myLid = sock.user.lid ? jidNormalizedUser(sock.user.lid) : "";
+          if (!norm || (norm !== myPhoneJid && norm !== myLid)) return;
+
+          const pInfo = presences?.[id] || presences?.[norm] || Object.values(presences || {})[0];
+          const presence = pInfo?.lastKnownPresence;
+          if (presence === "available" || presence === "composing" || presence === "recording") {
+            dmGuard.setOwnerPresence(true);
+          } else if (presence === "unavailable") {
+            dmGuard.setOwnerPresence(false);
+          }
+        });
+
         sock.ev.on("messages.upsert", async ({ messages, type }) => {
           if (type !== "notify" || stopped) return;
 
@@ -245,8 +265,14 @@ class AccountManager {
             try {
               if (!msg.message) continue;
               const chatId = msg.key.remoteJid;
-              if (!isDirectChat(chatId)) continue;
               if (botSentIds.has(msg.key.id)) continue;
+
+              // If owner manually texted in a group chat, mark owner as active
+              if (msg.key.fromMe && chatId?.endsWith("@g.us")) {
+                dmGuard.recordOwnerActivity(true);
+              }
+
+              if (!isDirectChat(chatId)) continue;
 
               touchWebActivity(accountId);
               const ownerName = sock.user?.name || DEFAULT_OWNER_NAME;
@@ -309,6 +335,7 @@ class AccountManager {
                 }
 
                 if (!selfChat) {
+                  dmGuard.recordOwnerActivity(true);
                   const contact = await resolveUserContact(sock, msg, chatId);
                   dmGuard.resetUser(chatId);
                   if (contact.mentionJid) dmGuard.resetUser(contact.mentionJid);

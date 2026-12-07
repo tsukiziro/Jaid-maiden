@@ -33,6 +33,7 @@ export const DEFAULT_AFK_REASON = (
 ).trim();
 export const DEFAULT_MESSAGE_LIMIT = Number(process.env.DEFAULT_MESSAGE_LIMIT || 10);
 export const DEFAULT_REPLY_DELAY_SEC = Number(process.env.DEFAULT_REPLY_DELAY_SEC || 5);
+export const DEFAULT_IDLE_MINUTES = Number(process.env.DEFAULT_IDLE_MINUTES || 2);
 export const DEFAULT_LANGUAGE = (process.env.DEFAULT_LANGUAGE || "english").trim().toLowerCase();
 export const PORT = Number(process.env.PORT || 8080);
 

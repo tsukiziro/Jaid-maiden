@@ -97,7 +97,7 @@ export async function handleOwnerCommand({
     "whitelist", "unwhitelist", "noblock", "friend", "vip", "resetuser",
     "unblock", "clear", "recap", "setwarn",
     "setimg", "setlimit", "setdelay", "setlang", "lang", "userlimit", "setblock",
-    "usertype", "userlang", "usercfg", "afk", "unafk", "persona",
+    "usertype", "userlang", "usercfg", "afk", "unafk", "autoaway", "setidle", "persona",
     "ask", "search", "tr", "dl", "video", "note", "notes", "delnote",
     "task", "tasks", "done", "savesticker", "sticker", "stickers",
     "delsticker", "save", "info", "id", "del",
@@ -156,7 +156,8 @@ export async function handleOwnerCommand({
       `• \`.usertype [phone] <maid|strict|friendly|professional|full|custom|reset>\` — Set per-user chat type\n` +
       `• \`.userlang [phone] <1-4 | hindi|hindi+english|english|urdu|reset>\` — Set per-user language\n` +
       `• \`.usercfg [phone]\` — View per-user limits, types & languages\n` +
-      `• \`.afk [reason]\` / \`.unafk\` — Toggle AFK reason\n\n` +
+      `• \`.afk [reason]\` / \`.unafk\` — Force AFK mode on or off\n` +
+      `• \`.autoaway <on|off>\` / \`.setidle <mins>\` — Auto-pause bot when you're active\n\n` +
       `*Secretary (Notes & Tasks):*\n` +
       `• \`.note Title | Content\` — Save note\n` +
       `• \`.notes\` / \`.delnote Title\` — List or delete notes\n` +
@@ -204,6 +205,8 @@ export async function handleOwnerCommand({
       `• This Chat Paused: *${state.pausedChats.includes(chatId) ? "Yes ⏸️" : "No ▶️"}*\n` +
       `• DM Warning: *${state.warnEnabled !== false ? "ON 🔔" : "OFF 🔕"}* (Block after \`${state.maxAiReplies}\` msgs)\n` +
       `• Default Language: \`${state.defaultLanguage || "english"}\` | Delay: \`${delayTxt}\` | User Rules: \`${customUsersCount}\`\n` +
+      `• Master Status: ${dmGuard.getActivitySummary(state)}\n` +
+      `• Auto-Away: \`${state.autoAwayEnabled !== false ? `ON (${state.idleMinutes ?? 2}m idle)` : "OFF"}\`\n` +
       `• AFK Mode: \`${state.afkReason || "OFF"}\`\n` +
       `• Paused / Whitelisted: \`${state.pausedChats.length}\` / \`${state.whitelistedChats.length}\`\n` +
       `• RAM Cached Chats: \`${getCachedChatCount(accountId)}/${MAX_CACHED_CHATS}\`\n` +
@@ -710,16 +713,48 @@ export async function handleOwnerCommand({
   }
 
   if (cmd === "afk") {
+    dmGuard.forceAfk = true;
     state.afkReason = arg || DEFAULT_AFK_REASON;
     await saveBotState(state, accountId);
-    await respond(`🌙 AFK mode *ON*: \`${state.afkReason}\``);
+    await respond(`🌙 Forced AFK mode *ON*: \`${state.afkReason}\``);
     return;
   }
 
   if (cmd === "unafk") {
+    dmGuard.forceAfk = false;
     state.afkReason = null;
     await saveBotState(state, accountId);
     await respond("👋 AFK mode *OFF*.");
+    return;
+  }
+
+  if (cmd === "autoaway") {
+    const val = arg.toLowerCase();
+    if (val !== "on" && val !== "off") {
+      await respond(
+        `🤖 Auto-Away is currently *${state.autoAwayEnabled !== false ? "ON" : "OFF"}* (idle window: \`${state.idleMinutes ?? 2}\` min).\nUsage: \`.autoaway on\` or \`.autoaway off\``
+      );
+      return;
+    }
+    state.autoAwayEnabled = val === "on";
+    await saveBotState(state, accountId);
+    await respond(
+      state.autoAwayEnabled
+        ? `✅ Auto-Away *ON* — ${BOT_NAME} will automatically stay quiet when you're online or active within ${state.idleMinutes ?? 2}m.`
+        : `🔔 Auto-Away *OFF* — ${BOT_NAME} will guard DMs even while you're online (unless paused with \`.stopall\`).`
+    );
+    return;
+  }
+
+  if (cmd === "setidle") {
+    const mins = Number(arg);
+    if (!Number.isFinite(mins) || mins < 0 || mins > 120) {
+      await respond("⚠️ Usage: `.setidle <minutes>` (0 to 120, default `2`).");
+      return;
+    }
+    state.idleMinutes = mins;
+    await saveBotState(state, accountId);
+    await respond(`⏱️ Auto-Away idle window set to \`${mins}\` minute(s).`);
     return;
   }
 

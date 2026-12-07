@@ -5,6 +5,7 @@ import {
   BASE_DIR,
   BOT_NAME,
   COOLDOWN_MS,
+  DEFAULT_IDLE_MINUTES,
   DEFAULT_LANGUAGE,
   DEFAULT_MESSAGE_LIMIT,
   DEFAULT_REPLY_DELAY_SEC,
@@ -57,6 +58,49 @@ export class DmGuard {
     this.tracker = new Map();
     this.lastReplyTs = new Map();
     this.outgoingTimestamps = [];
+    this.ownerOnline = false;
+    this.lastOwnerActiveAt = 0;
+    this.forceAfk = false;
+  }
+
+  setOwnerPresence(isOnline) {
+    this.ownerOnline = Boolean(isOnline);
+    if (isOnline) {
+      this.lastOwnerActiveAt = Date.now();
+    }
+  }
+
+  recordOwnerActivity(fromManualChat = true) {
+    this.lastOwnerActiveAt = Date.now();
+    if (fromManualChat) {
+      this.forceAfk = false;
+    }
+  }
+
+  isOwnerActive(state) {
+    if (this.forceAfk) return false;
+    if (state.autoAwayEnabled === false) return false;
+    if (this.ownerOnline) return true;
+    const idleMs = Math.max(0, Number(state.idleMinutes ?? DEFAULT_IDLE_MINUTES)) * 60_000;
+    if (idleMs > 0 && this.lastOwnerActiveAt > 0 && Date.now() - this.lastOwnerActiveAt < idleMs) {
+      return true;
+    }
+    return false;
+  }
+
+  getActivitySummary(state) {
+    if (this.forceAfk) return "Forced AFK (.afk active)";
+    if (state.autoAwayEnabled === false) return "Auto-Away OFF (always guarding)";
+    if (this.ownerOnline) return "🟢 Online on WhatsApp (DM auto-reply paused)";
+    const idleMs = Math.max(0, Number(state.idleMinutes ?? DEFAULT_IDLE_MINUTES)) * 60_000;
+    if (idleMs > 0 && this.lastOwnerActiveAt > 0) {
+      const agoSec = Math.round((Date.now() - this.lastOwnerActiveAt) / 1000);
+      if (Date.now() - this.lastOwnerActiveAt < idleMs) {
+        return `🟢 Active ${agoSec}s ago (DM auto-reply paused)`;
+      }
+      return `🌙 Inactive (last active ${Math.round(agoSec / 60)}m ago — guarding DMs)`;
+    }
+    return "🌙 Inactive (guarding DMs)";
   }
 
   canSendGlobal() {
@@ -206,6 +250,10 @@ export class DmGuard {
   }) {
     if (state.globalPaused) return;
     if (state.pausedChats.includes(chatId)) return;
+    if (this.isOwnerActive(state)) {
+      console.log(`[AutoAway:${this.accountId}] Master is currently active — skipping reply to ${senderName}.`);
+      return;
+    }
 
     const now = Date.now();
     const lastTs = this.lastReplyTs.get(chatId) || 0;
