@@ -2,9 +2,17 @@ import http from "node:http";
 import QRCode from "qrcode";
 import { BOT_NAME, PORT } from "./config.js";
 
-// Per-account web state: accountId -> { status, user, qrDataUrl, pairingCode }
+// Per-account web state: accountId -> { status, user, qrDataUrl, pairingCode, lastEventAt, lastError }
 const accountsWeb = new Map();
+const recentLogs = [];
 let activePort = PORT;
+const startedAt = Date.now();
+
+export function pushWebLog(msg) {
+  const line = `${new Date().toISOString()} ${msg}`;
+  recentLogs.push(line);
+  if (recentLogs.length > 120) recentLogs.shift();
+}
 
 function ensureEntry(accountId) {
   if (!accountsWeb.has(accountId)) {
@@ -13,6 +21,8 @@ function ensureEntry(accountId) {
       user: null,
       qrDataUrl: null,
       pairingCode: null,
+      lastEventAt: null,
+      lastError: null,
     });
   }
   return accountsWeb.get(accountId);
@@ -25,6 +35,7 @@ export function setWebQr(accountId, qrString) {
     return;
   }
   entry.status = "awaiting_qr";
+  entry.lastEventAt = new Date().toISOString();
   QRCode.toDataURL(qrString, { margin: 2, scale: 8 })
     .then((url) => {
       entry.qrDataUrl = url;
@@ -37,14 +48,22 @@ export function setWebPairingCode(accountId, code) {
   entry.pairingCode = code || null;
 }
 
-export function setWebConnectionState(accountId, status, user = null) {
+export function setWebConnectionState(accountId, status, user = null, lastError = null) {
   const entry = ensureEntry(accountId);
   entry.status = status;
+  entry.lastEventAt = new Date().toISOString();
   if (user) entry.user = user;
+  if (lastError !== null) entry.lastError = lastError;
   if (status === "connected") {
     entry.qrDataUrl = null;
     entry.pairingCode = null;
+    entry.lastError = null;
   }
+}
+
+export function touchWebActivity(accountId) {
+  const entry = ensureEntry(accountId);
+  entry.lastEventAt = new Date().toISOString();
 }
 
 export function removeWebAccount(accountId) {
@@ -66,10 +85,28 @@ export function startWebServer() {
     if (reqUrl.pathname === "/health") {
       const summary = {};
       for (const [id, info] of accountsWeb.entries()) {
-        summary[id] = { status: info.status, user: info.user };
+        summary[id] = {
+          status: info.status,
+          user: info.user,
+          lastEventAt: info.lastEventAt,
+          lastError: info.lastError,
+        };
       }
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ status: "ok", bot: BOT_NAME, accounts: summary }));
+      res.end(
+        JSON.stringify({
+          status: "ok",
+          bot: BOT_NAME,
+          uptimeSec: Math.round((Date.now() - startedAt) / 1000),
+          accounts: summary,
+        })
+      );
+      return;
+    }
+
+    if (reqUrl.pathname === "/logs") {
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end(recentLogs.join("\n") || "No logs yet.");
       return;
     }
 

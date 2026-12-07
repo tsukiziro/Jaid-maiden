@@ -27,14 +27,26 @@ import { DmGuard, resolveUserContact } from "./dmGuard.js";
 import { handleOwnerCommand } from "./commands.js";
 import {
   getWebPort,
+  pushWebLog,
   removeWebAccount,
   setWebConnectionState,
   setWebPairingCode,
   setWebQr,
   startWebServer,
+  touchWebActivity,
 } from "./web.js";
 
-const logger = pino({ level: "silent" });
+const logger = pino({ level: "warn" });
+
+function logInfo(msg) {
+  console.log(msg);
+  pushWebLog(msg);
+}
+
+function logWarn(msg) {
+  console.warn(msg);
+  pushWebLog(msg);
+}
 
 function extractIncomingText(msg) {
   const m = msg.message;
@@ -58,12 +70,16 @@ function isDirectChat(jid) {
   return jid.endsWith("@s.whatsapp.net") || jid.endsWith("@lid");
 }
 
-function isSelfChatJid(jid, sock) {
+function isSelfChatJid(jid, sock, msg = null) {
   if (!jid || !sock?.user) return false;
   const norm = jidNormalizedUser(jid);
+  const alt = msg?.key?.remoteJidAlt ? jidNormalizedUser(msg.key.remoteJidAlt) : "";
   const myPhoneJid = sock.user.id ? jidNormalizedUser(sock.user.id) : "";
   const myLid = sock.user.lid ? jidNormalizedUser(sock.user.lid) : "";
-  return (myPhoneJid && norm === myPhoneJid) || (myLid && norm === myLid);
+  return (
+    (myPhoneJid && (norm === myPhoneJid || alt === myPhoneJid)) ||
+    (myLid && (norm === myLid || alt === myLid))
+  );
 }
 
 function getOwnPhone(sock) {
@@ -73,7 +89,7 @@ function getOwnPhone(sock) {
 
 class AccountManager {
   constructor() {
-    this.sessions = new Map(); // accountId -> { sock, stop, state, dmGuard }
+    this.sessions = new Map();
   }
 
   async startAccount(accountId, { pairingPhone = "" } = {}) {
@@ -84,6 +100,7 @@ class AccountManager {
     const state = await loadBotState(accountId);
     const dmGuard = new DmGuard(accountId);
     let stopped = false;
+    let booting = false;
     let activeSock = null;
     let generatedPairingCode = null;
     let loggedOutCount = 0;
@@ -97,6 +114,7 @@ class AccountManager {
       stop: async () => {
         stopped = true;
         try {
+          activeSock?.ev.removeAllListeners();
           activeSock?.end(undefined);
         } catch {}
         this.sessions.delete(accountId);
@@ -106,138 +124,203 @@ class AccountManager {
     this.sessions.set(accountId, record);
 
     const boot = async () => {
-      if (stopped) return;
-      const { state: authState, saveCreds } = await usePersistentAuthState(accountId);
-      const { version } = await fetchLatestBaileysVersion();
-
-      const sock = makeWASocket({
-        version,
-        auth: authState,
-        logger,
-        browser: Browsers.ubuntu("Chrome"),
-        markOnlineOnConnect: false,
-        syncFullHistory: false,
-      });
-      activeSock = sock;
-
-      const botSentIds = new Set();
-      const trackBotId = (id) => {
-        if (!id) return;
-        botSentIds.add(id);
-        if (botSentIds.size > 1000) {
-          const first = botSentIds.values().next().value;
-          botSentIds.delete(first);
+      if (stopped || booting) return;
+      booting = true;
+      try {
+        if (activeSock) {
+          try {
+            activeSock.ev.removeAllListeners();
+            activeSock.end(undefined);
+          } catch {}
+          activeSock = null;
         }
-      };
 
-      const sendSafe = async (jid, content, options = {}) => {
-        const sent = await sock.sendMessage(jid, content, options);
-        trackBotId(sent?.key?.id);
-        return sent;
-      };
+        const { state: authState, saveCreds } = await usePersistentAuthState(accountId);
+        const { version } = await fetchLatestBaileysVersion();
 
-      const notifySelf = async (payload) => {
-        const myJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : null;
-        if (!myJid) return;
-        const content = typeof payload === "string" ? { text: payload } : payload;
-        await sendSafe(myJid, content).catch((err) =>
-          console.warn(`[NotifySelf:${accountId}] Failed:`, err.message)
-        );
-      };
+        const sock = makeWASocket({
+          version,
+          auth: authState,
+          logger,
+          browser: Browsers.ubuntu("Chrome"),
+          markOnlineOnConnect: false,
+          syncFullHistory: false,
+          keepAliveIntervalMs: 25_000,
+          connectTimeoutMs: 30_000,
+          defaultQueryTimeoutMs: 30_000,
+        });
+        activeSock = sock;
 
-      if (!authState.creds.registered && pairingPhone) {
-        await new Promise((r) => setTimeout(r, 2500));
-        try {
-          generatedPairingCode = await sock.requestPairingCode(pairingPhone);
-          setWebPairingCode(accountId, generatedPairingCode);
-          console.log(`\n📱 [${accountId}] PAIRING CODE: ${generatedPairingCode}\n`);
-        } catch (err) {
-          console.error(`[Pairing:${accountId}] Failed:`, err.message);
-        }
-      }
-
-      sock.ev.on("creds.update", saveCreds);
-
-      sock.ev.on("connection.update", async (update) => {
-        const { connection, lastDisconnect, qr } = update;
-
-        if (qr && !pairingPhone) {
-          loggedOutCount = 0;
-          setWebQr(accountId, qr);
-          console.log(`\n📱 [${accountId}] Scan QR in WhatsApp -> Linked Devices -> Link a Device`);
-          console.log(`   Web Portal: http://localhost:${getWebPort()}/?account=${encodeURIComponent(accountId)}\n`);
-          if (accountId === "primary") {
-            qrcodeTerminal.generate(qr, { small: true });
+        const botSentIds = new Set();
+        const trackBotId = (id) => {
+          if (!id) return;
+          botSentIds.add(id);
+          if (botSentIds.size > 1000) {
+            const first = botSentIds.values().next().value;
+            botSentIds.delete(first);
           }
-        }
+        };
 
-        if (connection === "open") {
-          loggedOutCount = 0;
-          const ownerName = sock.user?.name || DEFAULT_OWNER_NAME;
-          setWebConnectionState(accountId, "connected", ownerName);
-          console.log(`✅ [${BOT_NAME}:${accountId}] Connected as "${ownerName}" (${sock.user?.id})`);
-          if (accountId === "primary") {
-            console.log(`💬 Send \`.help\` in your WhatsApp Self-Chat ('Message Yourself') anytime!\n`);
-          }
-        }
+        const sendSafe = async (jid, content, options = {}) => {
+          const sent = await sock.sendMessage(jid, content, options);
+          trackBotId(sent?.key?.id);
+          return sent;
+        };
 
-        if (connection === "close") {
-          setWebConnectionState(accountId, "disconnected");
-          const statusCode = lastDisconnect?.error?.output?.statusCode;
-          const shouldReconnect = !stopped && statusCode !== DisconnectReason.loggedOut;
-          console.warn(
-            `[Connection:${accountId}] Closed (code: ${statusCode ?? "unknown"}). Reconnecting: ${shouldReconnect}`
+        const notifySelf = async (payload) => {
+          const myJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : null;
+          if (!myJid) return;
+          const content = typeof payload === "string" ? { text: payload } : payload;
+          await sendSafe(myJid, content).catch((err) =>
+            logWarn(`[NotifySelf:${accountId}] Failed: ${err.message}`)
           );
-          if (shouldReconnect) {
-            setTimeout(() => boot(), 3000);
-          } else if (statusCode === DisconnectReason.loggedOut) {
-            loggedOutCount += 1;
-            console.error(`[Connection:${accountId}] Logged out (401). Clearing auth state...`);
-            await clearPersistentAuthState(accountId);
-            if (!stopped && loggedOutCount <= 3) {
-              console.log(`[Connection:${accountId}] Starting fresh session for new QR code...`);
-              setTimeout(() => boot(), 2000);
-            } else {
-              console.error(`[Connection:${accountId}] Stopped after repeated 401 logouts. Restart manually with npm start.`);
+        };
+
+        if (!authState.creds.registered && pairingPhone) {
+          await new Promise((r) => setTimeout(r, 2500));
+          try {
+            generatedPairingCode = await sock.requestPairingCode(pairingPhone);
+            setWebPairingCode(accountId, generatedPairingCode);
+            logInfo(`📱 [${accountId}] PAIRING CODE: ${generatedPairingCode}`);
+          } catch (err) {
+            logWarn(`[Pairing:${accountId}] Failed: ${err.message}`);
+          }
+        }
+
+        sock.ev.on("creds.update", saveCreds);
+
+        sock.ev.on("connection.update", async (update) => {
+          const { connection, lastDisconnect, qr } = update;
+
+          if (qr && !pairingPhone) {
+            loggedOutCount = 0;
+            setWebQr(accountId, qr);
+            const portalUrl = process.env.RENDER_EXTERNAL_URL
+              ? `${process.env.RENDER_EXTERNAL_URL}/?account=${encodeURIComponent(accountId)}`
+              : `http://localhost:${getWebPort()}/?account=${encodeURIComponent(accountId)}`;
+            logInfo(`📱 [${accountId}] Scan QR -> ${portalUrl}`);
+            if (accountId === "primary") {
+              qrcodeTerminal.generate(qr, { small: true });
             }
           }
-        }
-      });
 
-      sock.ev.on("messages.upsert", async ({ messages, type }) => {
-        if (type !== "notify" || stopped) return;
-
-        for (const msg of messages) {
-          try {
-            if (!msg.message) continue;
-            const chatId = msg.key.remoteJid;
-            if (!isDirectChat(chatId)) continue;
-            if (botSentIds.has(msg.key.id)) continue;
-
+          if (connection === "open") {
+            loggedOutCount = 0;
             const ownerName = sock.user?.name || DEFAULT_OWNER_NAME;
-            const myPhone = getOwnPhone(sock);
-            const isAdmin =
-              accountId === "primary" || (ADMIN_ID && myPhone === ADMIN_ID);
-            const selfChat = isSelfChatJid(chatId, sock);
-            let text = extractIncomingText(msg);
+            setWebConnectionState(accountId, "connected", ownerName);
+            logInfo(`✅ [${BOT_NAME}:${accountId}] Connected as "${ownerName}" (${sock.user?.id})`);
+            if (accountId === "primary") {
+              logInfo(`💬 Send .help in your WhatsApp Self-Chat ('Message Yourself') anytime!`);
+            }
+          }
 
-            const audioMsg = msg.message?.audioMessage;
-            if (!text && audioMsg) {
-              try {
-                const buf = await downloadMediaMessage(msg, "buffer", {});
-                const transcript = await transcribeVoiceNote(buf, audioMsg.mimetype || "audio/ogg");
-                if (transcript) text = `[Voice Note]: ${transcript}`;
-              } catch (err) {
-                console.warn(`[Voice:${accountId}] Skipped:`, err.message);
+          if (connection === "close") {
+            const statusCode = lastDisconnect?.error?.output?.statusCode;
+            const errMsg = lastDisconnect?.error?.message || `code:${statusCode ?? "unknown"}`;
+            setWebConnectionState(accountId, "disconnected", null, errMsg);
+            const shouldReconnect = !stopped && statusCode !== DisconnectReason.loggedOut;
+            logWarn(
+              `[Connection:${accountId}] Closed (${errMsg}). Reconnecting: ${shouldReconnect}`
+            );
+            if (shouldReconnect) {
+              setTimeout(() => boot(), 3000);
+            } else if (statusCode === DisconnectReason.loggedOut) {
+              loggedOutCount += 1;
+              logWarn(`[Connection:${accountId}] Logged out (401). Clearing auth state...`);
+              await clearPersistentAuthState(accountId);
+              if (!stopped && loggedOutCount <= 3) {
+                logInfo(`[Connection:${accountId}] Starting fresh session for new QR code...`);
+                setTimeout(() => boot(), 2000);
+              } else {
+                logWarn(`[Connection:${accountId}] Stopped after repeated 401 logouts.`);
               }
             }
+          }
+        });
 
-            if (!text && msg.message?.stickerMessage) {
-              text = "[Sent a sticker]";
-            }
+        sock.ev.on("messages.upsert", async ({ messages, type }) => {
+          if (type !== "notify" || stopped) return;
 
-            if (msg.key.fromMe) {
-              if (text.startsWith(".")) {
+          for (const msg of messages) {
+            try {
+              if (!msg.message) continue;
+              const chatId = msg.key.remoteJid;
+              if (!isDirectChat(chatId)) continue;
+              if (botSentIds.has(msg.key.id)) continue;
+
+              touchWebActivity(accountId);
+              const ownerName = sock.user?.name || DEFAULT_OWNER_NAME;
+              const myPhone = getOwnPhone(sock);
+              const isAdmin =
+                accountId === "primary" || (ADMIN_ID && myPhone === ADMIN_ID);
+              const selfChat = isSelfChatJid(chatId, sock, msg);
+              let text = extractIncomingText(msg);
+
+              const audioMsg = msg.message?.audioMessage;
+              if (!text && audioMsg) {
+                try {
+                  const buf = await downloadMediaMessage(msg, "buffer", {});
+                  const transcript = await transcribeVoiceNote(buf, audioMsg.mimetype || "audio/ogg");
+                  if (transcript) text = `[Voice Note]: ${transcript}`;
+                } catch (err) {
+                  logWarn(`[Voice:${accountId}] Skipped: ${err.message}`);
+                }
+              }
+
+              if (!text && msg.message?.stickerMessage) {
+                text = "[Sent a sticker]";
+              }
+
+              if (msg.key.fromMe) {
+                if (text.startsWith(".")) {
+                  logInfo(`[Cmd:${accountId}] ${text.split(/\s+/)[0]} (selfChat=${selfChat})`);
+                  const handled = await handleOwnerCommand({
+                    accountId,
+                    sock,
+                    msg,
+                    chatId,
+                    rawText: text,
+                    state,
+                    ownerName,
+                    isSelfChat: selfChat,
+                    isAdmin,
+                    dmGuard,
+                    accountManager: this,
+                    sendSafe,
+                    notifySelf,
+                  });
+                  if (handled !== false) continue;
+                }
+
+                if (selfChat && text) {
+                  logInfo(`[SelfChat:${accountId}] Received message (${text.length} chars)`);
+                  await sock.sendPresenceUpdate("composing", chatId).catch(() => {});
+                  const aiRes = await generateAiReply({
+                    accountId,
+                    chatId,
+                    userMessage: `[Master ${ownerName}]: ${text}`,
+                    ownerName,
+                    state,
+                    isSelfChat: true,
+                  });
+                  await sendSafe(chatId, { text: aiRes.text }, { quoted: msg });
+                  await sock.sendPresenceUpdate("paused", chatId).catch(() => {});
+                  continue;
+                }
+
+                if (!selfChat) {
+                  const contact = await resolveUserContact(sock, msg, chatId);
+                  dmGuard.resetUser(chatId);
+                  if (contact.mentionJid) dmGuard.resetUser(contact.mentionJid);
+                }
+                continue;
+              }
+
+              if (!text) continue;
+
+              const senderContact = await resolveUserContact(sock, msg, chatId);
+              if (ADMIN_ID && senderContact.rawDigits === ADMIN_ID && text.startsWith(".")) {
+                logInfo(`[RemoteAdmin:${accountId}] ${text.split(/\s+/)[0]} from ${senderContact.phoneLabel}`);
                 const handled = await handleOwnerCommand({
                   accountId,
                   sock,
@@ -246,8 +329,9 @@ class AccountManager {
                   rawText: text,
                   state,
                   ownerName,
-                  isSelfChat: selfChat,
-                  isAdmin,
+                  isSelfChat: false,
+                  isAdmin: true,
+                  isRemoteAdmin: true,
                   dmGuard,
                   accountManager: this,
                   sendSafe,
@@ -256,71 +340,30 @@ class AccountManager {
                 if (handled !== false) continue;
               }
 
-              if (selfChat && text) {
-                await sock.sendPresenceUpdate("composing", chatId).catch(() => {});
-                const aiRes = await generateAiReply({
-                  accountId,
-                  chatId,
-                  userMessage: `[Master ${ownerName}]: ${text}`,
-                  ownerName,
-                  state,
-                  isSelfChat: true,
-                });
-                await sendSafe(chatId, { text: aiRes.text }, { quoted: msg });
-                await sock.sendPresenceUpdate("paused", chatId).catch(() => {});
-                continue;
-              }
-
-              // Owner manually replied to a contact -> reset 10-message counter
-              if (!selfChat) {
-                const contact = await resolveUserContact(sock, msg, chatId);
-                dmGuard.resetUser(chatId);
-                if (contact.mentionJid) dmGuard.resetUser(contact.mentionJid);
-              }
-              continue;
-            }
-
-            if (!text) continue;
-
-            // Allow configured ADMIN_ID to run admin commands remotely via DM if primary is another number
-            const senderContact = await resolveUserContact(sock, msg, chatId);
-            if (ADMIN_ID && senderContact.rawDigits === ADMIN_ID && text.startsWith(".")) {
-              const handled = await handleOwnerCommand({
-                accountId,
+              const senderName = msg.pushName || chatId.split("@")[0];
+              logInfo(`[DM:${accountId}] From ${senderName} (${senderContact.phoneLabel})`);
+              await dmGuard.handleIncomingDm({
                 sock,
                 msg,
                 chatId,
-                rawText: text,
+                senderName,
+                text,
                 state,
                 ownerName,
-                isSelfChat: false,
-                isAdmin: true,
-                isRemoteAdmin: true,
-                dmGuard,
-                accountManager: this,
                 sendSafe,
                 notifySelf,
               });
-              if (handled !== false) continue;
+            } catch (err) {
+              logWarn(`[MessageHandler:${accountId}] Error: ${err.message}`);
             }
-
-            const senderName = msg.pushName || chatId.split("@")[0];
-            await dmGuard.handleIncomingDm({
-              sock,
-              msg,
-              chatId,
-              senderName,
-              text,
-              state,
-              ownerName,
-              sendSafe,
-              notifySelf,
-            });
-          } catch (err) {
-            console.error(`[MessageHandler:${accountId}] Error:`, err);
           }
-        }
-      });
+        });
+      } catch (err) {
+        logWarn(`[Boot:${accountId}] Error: ${err.message}`);
+        if (!stopped) setTimeout(() => boot(), 5000);
+      } finally {
+        booting = false;
+      }
     };
 
     await boot();

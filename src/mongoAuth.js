@@ -5,8 +5,9 @@ import { AUTH_DIR } from "./config.js";
 import { getDbInstance } from "./db.js";
 
 /**
- * Baileys Auth State backed by MongoDB when connected (survives Render restarts),
- * falling back seamlessly to multi-file local storage in ./auth_info/<accountId>.
+ * High-speed Baileys Auth State backed by MongoDB + in-memory cache + bulkWrite
+ * (prevents thousands of sequential Atlas round-trips from stalling Baileys).
+ * Falls back cleanly to ./auth_info/<accountId> when MongoDB is unavailable.
  */
 export async function usePersistentAuthState(accountId = "primary") {
   const localDir = path.join(AUTH_DIR, accountId);
@@ -18,28 +19,55 @@ export async function usePersistentAuthState(accountId = "primary") {
   }
 
   const col = db.collection("wa_auth");
+  const cache = new Map(); // keyId -> deserialized object | null
+
+  // Preload all existing auth docs for this account in 1 query for instant RAM reads
+  try {
+    const docs = await col.find({ accountId }).toArray();
+    for (const doc of docs) {
+      const keyId = doc._id.startsWith(`${accountId}:`)
+        ? doc._id.slice(accountId.length + 1)
+        : doc._id;
+      if (doc.data) {
+        cache.set(keyId, JSON.parse(doc.data, BufferJSON.reviver));
+      }
+    }
+    console.log(`[Auth:${accountId}] Preloaded ${cache.size} auth keys from MongoDB.`);
+  } catch (err) {
+    console.warn(`[Auth:${accountId}] Preload warning:`, err.message);
+  }
 
   const readData = async (keyId) => {
+    if (cache.has(keyId)) return cache.get(keyId);
     try {
       const doc = await col.findOne({ _id: `${accountId}:${keyId}` });
-      if (!doc?.data) return null;
-      return JSON.parse(doc.data, BufferJSON.reviver);
+      if (!doc?.data) {
+        cache.set(keyId, null);
+        return null;
+      }
+      const parsed = JSON.parse(doc.data, BufferJSON.reviver);
+      cache.set(keyId, parsed);
+      return parsed;
     } catch {
       return null;
     }
   };
 
   const writeData = async (keyId, data) => {
+    cache.set(keyId, data);
     const serialized = JSON.stringify(data, BufferJSON.replacer);
     await col.updateOne(
       { _id: `${accountId}:${keyId}` },
-      { $set: { _id: `${accountId}:${keyId}`, accountId, data: serialized, updatedAt: new Date() } },
+      {
+        $set: {
+          _id: `${accountId}:${keyId}`,
+          accountId,
+          data: serialized,
+          updatedAt: new Date(),
+        },
+      },
       { upsert: true }
     );
-  };
-
-  const removeData = async (keyId) => {
-    await col.deleteOne({ _id: `${accountId}:${keyId}` });
   };
 
   const creds = (await readData("creds")) || initAuthCreds();
@@ -50,31 +78,72 @@ export async function usePersistentAuthState(accountId = "primary") {
       keys: {
         get: async (type, ids) => {
           const data = {};
-          await Promise.all(
-            ids.map(async (id) => {
-              let value = await readData(`${type}-${id}`);
+          const missing = [];
+          for (const id of ids) {
+            const key = `${type}-${id}`;
+            if (cache.has(key)) {
+              let value = cache.get(key);
               if (type === "app-state-sync-key" && value) {
                 value = proto.Message.AppStateSyncKeyData.fromObject(value);
               }
               data[id] = value;
-            })
-          );
+            } else {
+              missing.push(id);
+            }
+          }
+          if (missing.length > 0) {
+            await Promise.all(
+              missing.map(async (id) => {
+                let value = await readData(`${type}-${id}`);
+                if (type === "app-state-sync-key" && value) {
+                  value = proto.Message.AppStateSyncKeyData.fromObject(value);
+                }
+                data[id] = value;
+              })
+            );
+          }
           return data;
         },
         set: async (data) => {
-          const tasks = [];
+          const ops = [];
+          const now = new Date();
           for (const category of Object.keys(data)) {
             for (const id of Object.keys(data[category])) {
               const value = data[category][id];
-              const key = `${category}-${id}`;
+              const keyId = `${category}-${id}`;
+              const fullId = `${accountId}:${keyId}`;
               if (value) {
-                tasks.push(writeData(key, value));
+                cache.set(keyId, value);
+                ops.push({
+                  updateOne: {
+                    filter: { _id: fullId },
+                    update: {
+                      $set: {
+                        _id: fullId,
+                        accountId,
+                        data: JSON.stringify(value, BufferJSON.replacer),
+                        updatedAt: now,
+                      },
+                    },
+                    upsert: true,
+                  },
+                });
               } else {
-                tasks.push(removeData(key));
+                cache.delete(keyId);
+                ops.push({
+                  deleteOne: { filter: { _id: fullId } },
+                });
               }
             }
           }
-          await Promise.all(tasks);
+          if (ops.length > 0) {
+            // Chunk bulkWrite into batches of 500 to stay well within Atlas limits
+            for (let i = 0; i < ops.length; i += 500) {
+              await col.bulkWrite(ops.slice(i, i + 500), { ordered: false }).catch((err) => {
+                console.warn(`[Auth:${accountId}] bulkWrite warning:`, err.message);
+              });
+            }
+          }
         },
       },
     },
@@ -93,4 +162,3 @@ export async function clearPersistentAuthState(accountId) {
     await db.collection("wa_auth").deleteMany({ accountId }).catch(() => {});
   }
 }
-
