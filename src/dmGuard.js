@@ -323,16 +323,16 @@ export class DmGuard {
     const limitLabel = limit === -1 ? "unlimited" : String(limit);
     const remaining = limit === -1 ? null : Math.max(0, limit - entry.handledCount);
     const warnHint =
-      remaining !== null && !isWhitelisted
-        ? ` Gently warn them that only ${remaining} message(s) remain before auto-block if they keep messaging.`
-        : " Gently remind them to stay polite and wait calmly.";
+      remaining !== null && !isWhitelisted && remaining <= 3
+        ? ` Gently warn them that only ${remaining} message(s) are left before auto-block.`
+        : "";
 
     const extraNote =
       userType === "full"
         ? `Reply count: ${entry.handledCount}/${limitLabel}.`
         : userType === "maid" || userType === "strict"
-        ? `Reply count: ${entry.handledCount}/${limitLabel}. Address what ${senderName} wrote briefly in 2-3 short human lines max, remind them ${ownerName} is away (~10-20 mins) and ask why they messaged.${warnHint} NEVER explain study topics, coding, or use tables/lists.`
-        : `Reply count: ${entry.handledCount}/${limitLabel}. Reply like a real human in 2-3 short lines max (casual normal talk only). NEVER explain study/marketing/coding topics or write paragraphs/tables.`;
+        ? `Reply count: ${entry.handledCount}/${limitLabel}. Keep it super short (1-2 lines max, ~12-25 words). React briefly to what ${senderName} wrote, mention ${ownerName} is away (~10-20 mins) and ask why they messaged.${warnHint} NEVER explain study/coding topics.`
+        : `Reply count: ${entry.handledCount}/${limitLabel}. Keep it super short (1-2 lines max, ~10-20 words). Casual human chitchat only — NEVER explain study/marketing/coding topics.`;
 
     const aiRes = await generateAiReply({
       accountId: this.accountId,

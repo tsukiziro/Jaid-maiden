@@ -298,19 +298,30 @@ export async function handleOwnerCommand({
   }
 
   // ─── DM Guard Controls ──────────────────────────────────────────────────────
+  const resolveTargetLabel = async () => {
+    if (isSelfChat) return chatId;
+    const contact = await resolveUserContact(sock, msg, chatId);
+    return contact.phoneLabel || chatId;
+  };
+
   if (cmd === "stop") {
-    if (!state.pausedChats.includes(chatId)) {
-      state.pausedChats.push(chatId);
-      await saveBotState(state, accountId);
+    const contact = isSelfChat ? null : await resolveUserContact(sock, msg, chatId);
+    for (const id of [chatId, contact?.mentionJid].filter(Boolean)) {
+      if (!state.pausedChats.includes(id)) state.pausedChats.push(id);
     }
-    await respond(`⏸️ Auto-reply paused for \`${chatId}\`.`);
+    await saveBotState(state, accountId);
+    const label = contact?.phoneLabel || chatId;
+    await respond(`⏸️ Stopped auto-reply for *${label}*. Send \`.start\` there to resume.`);
     return;
   }
 
   if (cmd === "start" || cmd === "resume") {
-    state.pausedChats = state.pausedChats.filter((id) => id !== chatId);
+    const contact = isSelfChat ? null : await resolveUserContact(sock, msg, chatId);
+    const drop = new Set([chatId, contact?.mentionJid].filter(Boolean));
+    state.pausedChats = state.pausedChats.filter((id) => !drop.has(id));
     await saveBotState(state, accountId);
-    await respond(`▶️ Auto-reply resumed for \`${chatId}\`.`);
+    const label = contact?.phoneLabel || chatId;
+    await respond(`▶️ Resumed auto-reply for *${label}*.`);
     return;
   }
 
@@ -343,27 +354,35 @@ export async function handleOwnerCommand({
   }
 
   if (cmd === "whitelist") {
-    if (!state.whitelistedChats.includes(chatId)) {
-      state.whitelistedChats.push(chatId);
-      await saveBotState(state, accountId);
+    const contact = isSelfChat ? null : await resolveUserContact(sock, msg, chatId);
+    for (const id of [chatId, contact?.mentionJid].filter(Boolean)) {
+      if (!state.whitelistedChats.includes(id)) state.whitelistedChats.push(id);
+      dmGuard.resetUser(id);
     }
-    dmGuard.resetUser(chatId);
-    await respond(`🛡️ Whitelisted \`${chatId}\` (exempt from warnings & auto-block).`);
+    await saveBotState(state, accountId);
+    const label = contact?.phoneLabel || chatId;
+    await respond(`🛡️ Whitelisted *${label}* (exempt from warnings & auto-block).`);
     return;
   }
 
   if (cmd === "unwhitelist") {
-    state.whitelistedChats = state.whitelistedChats.filter((id) => id !== chatId);
+    const contact = isSelfChat ? null : await resolveUserContact(sock, msg, chatId);
+    const drop = new Set([chatId, contact?.mentionJid].filter(Boolean));
+    state.whitelistedChats = state.whitelistedChats.filter((id) => !drop.has(id));
     await saveBotState(state, accountId);
-    await respond(`Removed \`${chatId}\` from whitelist.`);
+    const label = contact?.phoneLabel || chatId;
+    await respond(`Removed *${label}* from whitelist.`);
     return;
   }
 
   if (cmd === "unblock") {
     try {
+      const contact = isSelfChat ? null : await resolveUserContact(sock, msg, chatId);
       await sock.updateBlockStatus(chatId, "unblock");
       dmGuard.resetUser(chatId);
-      await respond(`🔓 Unblocked \`${chatId}\` and reset their 10-message counter.`);
+      if (contact?.mentionJid) dmGuard.resetUser(contact.mentionJid);
+      const label = contact?.phoneLabel || chatId;
+      await respond(`🔓 Unblocked *${label}* and reset their message counter.`);
     } catch (err) {
       await respond(`❌ Could not unblock: ${err.message}`);
     }
@@ -372,7 +391,7 @@ export async function handleOwnerCommand({
 
   if (cmd === "clear") {
     clearHistory(accountId, chatId);
-    await respond(`🧹 Cleared RAM chat history for \`${chatId}\`.`);
+    await respond(`🧹 Cleared RAM chat history for *${await resolveTargetLabel()}*.`);
     return;
   }
 
