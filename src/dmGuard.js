@@ -280,9 +280,11 @@ export class DmGuard {
         : " Gently remind them to stay polite and wait calmly.";
 
     const extraNote =
-      userType === "maid" || userType === "strict"
-        ? `Reply count: ${entry.handledCount}/${limitLabel}. IMPORTANT: Directly address/react to what ${senderName} actually wrote in this message (and their first message in history), while reminding them ${ownerName} is away (back in ~10-20 mins) and asking why they messaged.${warnHint} NEVER answer coding, homework, or off-topic questions.`
-        : `Reply count: ${entry.handledCount}/${limitLabel}. Respond naturally and warmly to what ${senderName} wrote.`;
+      userType === "full"
+        ? `Reply count: ${entry.handledCount}/${limitLabel}.`
+        : userType === "maid" || userType === "strict"
+        ? `Reply count: ${entry.handledCount}/${limitLabel}. Address what ${senderName} wrote briefly in 2-3 short human lines max, remind them ${ownerName} is away (~10-20 mins) and ask why they messaged.${warnHint} NEVER explain study topics, coding, or use tables/lists.`
+        : `Reply count: ${entry.handledCount}/${limitLabel}. Reply like a real human in 2-3 short lines max (casual normal talk only). NEVER explain study/marketing/coding topics or write paragraphs/tables.`;
 
     const aiRes = await generateAiReply({
       accountId: this.accountId,

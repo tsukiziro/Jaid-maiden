@@ -10,6 +10,7 @@ import {
   DIRTY_REGEX,
   GEMINI_API_KEY,
   GROQ_API_KEY,
+  HUMAN_DM_CORE_RULES,
   LANGUAGE_INSTRUCTIONS,
   MAX_CACHED_CHATS,
   MAX_HISTORY,
@@ -102,7 +103,7 @@ export function buildSystemPrompt({
     const modeInstruction = (preset || userType)
       .replaceAll("{owner}", ownerName)
       .replaceAll("{botName}", BOT_NAME);
-    prompt = `You are ${BOT_NAME}, ${ownerName}'s personal AI maid & assistant.\nCONVERSATION MODE FOR THIS USER: ${modeInstruction}`;
+    prompt = `You are ${BOT_NAME}, ${ownerName}'s personal maid & companion looking after their WhatsApp.\nCONVERSATION MODE FOR THIS USER: ${modeInstruction}`;
   } else if (state.customPersona) {
     prompt = state.customPersona
       .replaceAll("{owner}", ownerName)
@@ -112,6 +113,10 @@ export function buildSystemPrompt({
       "{botName}",
       BOT_NAME
     );
+  }
+
+  if (!isSelfChat && (!userType || userType.toLowerCase() !== "full")) {
+    prompt += `\n${HUMAN_DM_CORE_RULES.replaceAll("{owner}", ownerName)}`;
   }
 
   if (state.afkReason) {
@@ -303,6 +308,8 @@ export async function generateAiReply({
     { role: "user", content: finalUserPrompt },
   ];
 
+  const dmMaxTokens = !isSelfChat && (!userType || userType.toLowerCase() !== "full") ? 450 : 650;
+
   let reply = "";
   try {
     if (preferredEngine === "gemini" && gemini) {
@@ -310,11 +317,11 @@ export async function generateAiReply({
         reply = await callGemini(systemPrompt, history, finalUserPrompt);
       } catch (gemErr) {
         console.warn(`[AI] Gemini failed (${gemErr.message}), falling back to Groq...`);
-        reply = await callGroq(messages);
+        reply = await callGroq(messages, 0.75, dmMaxTokens);
       }
     } else {
       try {
-        reply = await callGroq(messages);
+        reply = await callGroq(messages, 0.75, dmMaxTokens);
       } catch (groqErr) {
         if (gemini) {
           console.warn(`[AI] Groq failed (${groqErr.message}), falling back to Gemini...`);
