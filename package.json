@@ -1,0 +1,22 @@
+{
+  "name": "jaid-maiden-whatsapp",
+  "version": "1.0.0",
+  "description": "Jaid Maiden — Multi-Account AI WhatsApp DM Guard & Maid Secretary Bot powered by Baileys, Groq, Gemini, and MongoDB",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "pair": "node src/index.js --pair"
+  },
+  "dependencies": {
+    "@google/genai": "^3.7.0",
+    "@whiskeysockets/baileys": "^7.1.1",
+    "dotenv": "^18.0.10",
+    "duck-duck-scrape": "^2.2.7",
+    "groq-sdk": "^1.6.0",
+    "mongodb": "^7.10.0",
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4",
+    "qrcode-terminal": "^0.12.0"
+  }
+}
