@@ -88,6 +88,7 @@ export function buildSystemPrompt({
   ownerName,
   state,
   isSelfChat = false,
+  isFavUser = false,
   userType = null,
   userLanguage = null,
   extraNote = "",
@@ -118,6 +119,14 @@ export function buildSystemPrompt({
 
   if (!isSelfChat && (!userType || userType.toLowerCase() !== "full")) {
     prompt += `\n${HUMAN_DM_CORE_RULES.replaceAll("{owner}", ownerName)}`;
+  }
+
+  if (!isSelfChat && isFavUser) {
+    prompt +=
+      `\nSPECIAL VIP / FAVOURITE USER: This contact is one of ${ownerName}'s FAVOURITE people! ` +
+      `Override any suspicion or strictness—greet them noticeably warmer, sweeter, and happier than ordinary contacts ` +
+      `(e.g. "heyy! ${ownerName} bas 10-20 min me aayenge, aapka message dekh ke wo khush honge 💕 bataiye kya baat thi?"), ` +
+      `while still keeping it 1-2 short lines and about ${ownerName}.`;
   }
 
   if (state.afkReason) {
@@ -273,6 +282,7 @@ export async function generateAiReply({
   ownerName,
   state,
   isSelfChat = false,
+  isFavUser = false,
   userType = null,
   userLanguage = null,
   useWebSearch = false,
@@ -285,6 +295,7 @@ export async function generateAiReply({
     ownerName,
     state,
     isSelfChat,
+    isFavUser,
     userType,
     userLanguage,
     extraNote,

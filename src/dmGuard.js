@@ -193,6 +193,12 @@ export class DmGuard {
     return ALLOWED_LANGUAGES[String(raw).toLowerCase()] || "english";
   }
 
+  isFavoriteUser(jid, state) {
+    const key = normalizeUserKey(jid);
+    const favs = Array.isArray(state.favUsers) ? state.favUsers : [];
+    return Boolean(key && favs.includes(key));
+  }
+
   getReplyDelayMs(state) {
     const minSec = Math.max(0, Number(state.replyDelayMin ?? DEFAULT_REPLY_DELAY_SEC));
     const maxSec = Math.max(minSec, Number(state.replyDelayMax ?? minSec));
@@ -301,8 +307,10 @@ export class DmGuard {
 
     const contact = await resolveUserContact(sock, msg, chatId);
     const lookupJid = contact.mentionJid || chatId;
+    if (state.pausedChats.includes(lookupJid)) return;
     const isWhitelisted =
       state.whitelistedChats.includes(chatId) || state.whitelistedChats.includes(lookupJid);
+    const isFavUser = this.isFavoriteUser(lookupJid, state) || this.isFavoriteUser(chatId, state);
     const limit = this.getUserLimit(lookupJid, state);
     const userType = this.getUserType(lookupJid, state);
     const userLanguage = this.getUserLanguage(lookupJid, state);
@@ -368,8 +376,8 @@ export class DmGuard {
       userType === "full"
         ? `Reply count: ${entry.handledCount}/${limitLabel}.`
         : userType === "maid" || userType === "strict"
-        ? `Reply count: ${entry.handledCount}/${limitLabel}. Keep it super short (1-2 lines max, ~12-25 words). React briefly to what ${senderName} wrote, mention ${ownerName} is away (~10-20 mins) and ask why they messaged.${warnHint} NEVER explain study/coding topics.`
-        : `Reply count: ${entry.handledCount}/${limitLabel}. Keep it super short (1-2 lines max, ~10-20 words). Casual human chitchat only — NEVER explain study/marketing/coding topics.`;
+        ? `Reply count: ${entry.handledCount}/${limitLabel}. Keep it super short (1-2 lines max, ~12-25 words).${isFavUser ? ` This is ${ownerName}'s FAVOURITE person — be extra warm & welcoming!` : ""} React briefly to what ${senderName} wrote, mention ${ownerName} is away (~10-20 mins) and ask why they messaged.${warnHint} NEVER explain study/coding topics.`
+        : `Reply count: ${entry.handledCount}/${limitLabel}. Keep it super short (1-2 lines max, ~10-20 words).${isFavUser ? ` This is ${ownerName}'s FAVOURITE person — treat them warmly!` : ""} Casual talk about ${ownerName} only — NEVER explain study/marketing/coding topics.`;
 
     const aiRes = await generateAiReply({
       accountId: this.accountId,
@@ -378,6 +386,7 @@ export class DmGuard {
       ownerName,
       state,
       isSelfChat: false,
+      isFavUser,
       userType,
       userLanguage,
       stickerTags,

@@ -38,7 +38,7 @@ import {
 } from "./db.js";
 import { cleanupFile, downloadVideoWithYtDlp } from "./media.js";
 import { normalizeUserKey, resolveUserContact } from "./dmGuard.js";
-import { getActivityDigest } from "./activityTracker.js";
+import { getActivityDigest, getCachedContactName } from "./activityTracker.js";
 import { getPublicBaseUrl, getWebAccountStatus } from "./web.js";
 
 function getQuotedMessage(msg) {
@@ -93,9 +93,9 @@ export async function handleOwnerCommand({
   const arg = rawText.slice(1).trim().slice(cmd.length).trim();
 
   const KNOWN_COMMANDS = new Set([
-    "ping", "help", "menu", "status", "promote", "demote", "users",
+    "ping", "help", "menu", "status", "setting", "settings", "promote", "demote", "users",
     "stop", "start", "resume", "stopall", "startall", "warnon", "warnoff",
-    "whitelist", "unwhitelist", "noblock", "friend", "vip", "resetuser",
+    "whitelist", "unwhitelist", "noblock", "friend", "vip", "fav", "unfav", "favusers", "resetuser",
     "unblock", "clear", "recap", "setwarn",
     "setimg", "setlimit", "setdelay", "setlang", "lang", "userlimit", "setblock",
     "usertype", "userlang", "usercfg", "afk", "unafk", "autoaway", "setidle", "selfchat",
@@ -146,17 +146,17 @@ export async function handleOwnerCommand({
       `\`.warnon\` • \`.warnoff\` • \`.persona\`\n` +
       `\`.autoaway <on|off>\` • \`.setidle <min>\`\n` +
       `\`.selfchat <on|off>\`\n\n` +
-      `👤 *Per-User Rules*\n` +
-      `\`.userlimit\` • \`.usertype\` • \`.userlang\`\n` +
-      `\`.usercfg\`\n\n` +
+      `👤 *Per-User & Favourites*\n` +
+      `\`.fav\` • \`.unfav\` • \`.favusers\`\n` +
+      `\`.userlimit\` • \`.usertype\` • \`.userlang\` • \`.usercfg\`\n\n` +
       `📋 *Secretary & Summary*\n` +
       `\`.summary\` • \`.inbox\` • \`.groups\` • \`.recap\`\n` +
       `\`.note\` • \`.notes\` • \`.delnote\`\n` +
       `\`.task\` • \`.tasks\` • \`.done\`\n\n` +
-      `🧰 *Search, Media & Stickers*\n` +
+      `🧰 *Tools & Settings*\n` +
+      `\`.setting\` • \`.status\` • \`.ping\` • \`.info\` • \`.clear\`\n` +
       `\`.ask\` • \`.tr\` • \`.dl\` • \`.save\` • \`.del\`\n` +
       `\`.savesticker\` • \`.sticker\` • \`.stickers\`\n` +
-      `\`.status\` • \`.ping\` • \`.info\` • \`.clear\`\n` +
       `${adminLine}\n` +
       `_Send \`.help\` for full command guide._`;
     await respond(menuTxt);
@@ -178,6 +178,8 @@ export async function handleOwnerCommand({
       `• \`.stopall\` / \`.startall\` — Pause or resume auto-reply everywhere\n` +
       `• \`.whitelist\` / \`.unwhitelist\` — Exempt DM from warnings & block\n` +
       `• \`.noblock [phone]\` (or \`.friend\`) — Never block this user & chat normally\n` +
+      `• \`.fav [phone]\` / \`.unfav [phone]\` / \`.favusers\` — Favourite VIP users (treated extra warmly)\n` +
+      `• \`.setting\` — View all current bot settings cleanly\n` +
       `• \`.resetuser [phone]\` — Reset a user back to default maid & block limit\n` +
       `• \`.unblock\` — Unblock user in this DM & reset counter\n` +
       `• \`.recap\` — Summarize recent DM messages to Self-Chat\n` +
@@ -213,6 +215,40 @@ export async function handleOwnerCommand({
       `${adminSection}\n` +
       `💬 _Message yourself anytime to talk with ${BOT_NAME}!_`;
     await respond(helpTxt);
+    return;
+  }
+
+  if (cmd === "setting" || cmd === "settings") {
+    const delayTxt =
+      state.replyDelayMin === state.replyDelayMax
+        ? `${state.replyDelayMin}s`
+        : `${state.replyDelayMin}-${state.replyDelayMax}s`;
+    const imgSrc = state.warnImageBase64
+      ? "Saved Photo ✅"
+      : state.warnImageUrl
+      ? "Custom URL ✅"
+      : "Default Banner";
+    const favCount = Array.isArray(state.favUsers) ? state.favUsers.length : 0;
+    const ruleCount = new Set([
+      ...Object.keys(state.userLimits || {}),
+      ...Object.keys(state.userTypes || {}),
+      ...Object.keys(state.userLanguages || {}),
+    ]).size;
+
+    const txt =
+      `⚙️ *${BOT_NAME} — Settings*\n\n` +
+      `• *Master Status:* ${dmGuard.getActivitySummary(state)}\n` +
+      `• *Global Auto-Reply:* ${state.globalPaused ? "PAUSED 🛑" : "ACTIVE ✅"}\n` +
+      `• *Auto-Away:* ${state.autoAwayEnabled !== false ? `ON (${state.idleMinutes ?? 2}m idle)` : "OFF"}\n` +
+      `• *Self-Chat AI:* ${state.selfChatAiEnabled !== false ? "ON ✅" : "OFF 🔕"}\n` +
+      `• *Away Warning:* ${state.warnEnabled !== false ? "ON 🔔" : "OFF 🔕"} (${imgSrc})\n` +
+      `• *Msg Block Limit:* \`${state.maxAiReplies}\` msgs\n` +
+      `• *Reply Delay:* \`${delayTxt}\`\n` +
+      `• *Default Language:* \`${state.defaultLanguage || "english"}\`\n` +
+      `• *Favourite Users:* \`${favCount}\` | *Whitelisted:* \`${state.whitelistedChats.length}\`\n` +
+      `• *Paused Chats:* \`${state.pausedChats.length}\` | *User Rules:* \`${ruleCount}\`\n\n` +
+      `_Quick change: \`.setlimit\`, \`.setdelay\`, \`.setlang\`, \`.autoaway\`, \`.selfchat\`, \`.favusers\`_`;
+    await respond(txt);
     return;
   }
 
@@ -545,6 +581,59 @@ export async function handleOwnerCommand({
     await saveBotState(state, accountId);
     const label = minSec === maxSec ? `${minSec}s` : `${minSec}-${maxSec}s`;
     await respond(`⏱️ Updated DM reply time delay to \`${label}\`.`);
+    return;
+  }
+
+  if (cmd === "fav") {
+    let targetKey = arg ? normalizeUserKey(arg) : "";
+    if (!targetKey && !isSelfChat) {
+      const contact = await resolveUserContact(sock, msg, chatId);
+      targetKey = contact.rawDigits || normalizeUserKey(chatId);
+    }
+    if (!targetKey) {
+      await respond("⚠️ Usage:\n• Inside a DM: `.fav`\n• From Self-Chat: `.fav <phone>`");
+      return;
+    }
+    state.favUsers = Array.isArray(state.favUsers) ? state.favUsers : [];
+    if (!state.favUsers.includes(targetKey)) {
+      state.favUsers.push(targetKey);
+      await saveBotState(state, accountId);
+    }
+    const name = getCachedContactName(targetKey);
+    const label = name ? `${name} (+${targetKey})` : `+${targetKey}`;
+    await respond(
+      `💖 Added *${label}* to *Favourite Users*!\n_Jaid Maiden will treat them extra warmly and sweetly._`
+    );
+    return;
+  }
+
+  if (cmd === "unfav") {
+    let targetKey = arg ? normalizeUserKey(arg) : "";
+    if (!targetKey && !isSelfChat) {
+      const contact = await resolveUserContact(sock, msg, chatId);
+      targetKey = contact.rawDigits || normalizeUserKey(chatId);
+    }
+    if (!targetKey) {
+      await respond("⚠️ Usage:\n• Inside a DM: `.unfav`\n• From Self-Chat: `.unfav <phone>`");
+      return;
+    }
+    state.favUsers = (state.favUsers || []).filter((id) => id !== targetKey);
+    await saveBotState(state, accountId);
+    await respond(`Removed \`+${targetKey}\` from Favourite Users.`);
+    return;
+  }
+
+  if (cmd === "favusers") {
+    const favs = Array.isArray(state.favUsers) ? state.favUsers : [];
+    if (favs.length === 0) {
+      await respond("💖 No favourite users yet.\nUse `.fav` inside a DM or `.fav <phone>` to add one!");
+      return;
+    }
+    const lines = favs.map((k, idx) => {
+      const name = getCachedContactName(k);
+      return `${idx + 1}. 💖 ${name ? `*${name}* (\`+${k}\`)` : `\`+${k}\``}`;
+    });
+    await respond(`💖 *Favourite Users (${favs.length}):*\n\n${lines.join("\n")}`);
     return;
   }
 

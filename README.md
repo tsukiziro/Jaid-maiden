@@ -108,7 +108,8 @@ Send any command in **Message Yourself** (or inside a DM — DM commands auto-de
 
 | Command | Who | Description |
 | :--- | :---: | :--- |
-| `.help` / `.status` / `.ping` | Owner | Command menu, system status, and latency |
+| `.help` / `.menu` / `.setting` / `.status` | Owner | Command guide, mobile menu, settings dashboard, and health |
+| `.fav [phone]` / `.unfav` / `.favusers` | Owner | Add, remove, or list Favourite VIP users (treated extra warmly) |
 | `.promote <phone> [pair]` | Admin | Promote user & start their Jaid Maiden WhatsApp session |
 | `.demote <phone>` | Admin | Revoke user access & disconnect their session |
 | `.users` | Admin | List promoted users & connection status |
