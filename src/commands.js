@@ -130,7 +130,40 @@ export async function handleOwnerCommand({
     return;
   }
 
-  if (cmd === "help" || cmd === "menu") {
+  if (cmd === "menu") {
+    const adminLine = isAdmin
+      ? `\n👑 *Admin*\n\`.promote\` • \`.demote\` • \`.users\`\n`
+      : "";
+    const menuTxt =
+      `🌸 *${BOT_NAME} — Menu*\n\n` +
+      `🛡️ *DM Guard*\n` +
+      `\`.stop\` • \`.start\` • \`.stopall\` • \`.startall\`\n` +
+      `\`.whitelist\` • \`.unwhitelist\` • \`.unblock\`\n` +
+      `\`.noblock\` • \`.resetuser\` • \`.afk\` • \`.unafk\`\n\n` +
+      `⚙️ *Limits, Style & Lang*\n` +
+      `\`.setlimit <n>\` • \`.setdelay <sec>\`\n` +
+      `\`.setlang <1-4>\` • \`.setwarn\` • \`.setimg\`\n` +
+      `\`.warnon\` • \`.warnoff\` • \`.persona\`\n` +
+      `\`.autoaway <on|off>\` • \`.setidle <min>\`\n` +
+      `\`.selfchat <on|off>\`\n\n` +
+      `👤 *Per-User Rules*\n` +
+      `\`.userlimit\` • \`.usertype\` • \`.userlang\`\n` +
+      `\`.usercfg\`\n\n` +
+      `📋 *Secretary & Summary*\n` +
+      `\`.summary\` • \`.inbox\` • \`.groups\` • \`.recap\`\n` +
+      `\`.note\` • \`.notes\` • \`.delnote\`\n` +
+      `\`.task\` • \`.tasks\` • \`.done\`\n\n` +
+      `🧰 *Search, Media & Stickers*\n` +
+      `\`.ask\` • \`.tr\` • \`.dl\` • \`.save\` • \`.del\`\n` +
+      `\`.savesticker\` • \`.sticker\` • \`.stickers\`\n` +
+      `\`.status\` • \`.ping\` • \`.info\` • \`.clear\`\n` +
+      `${adminLine}\n` +
+      `_Send \`.help\` for full command guide._`;
+    await respond(menuTxt);
+    return;
+  }
+
+  if (cmd === "help") {
     const adminSection = isAdmin
       ? `\n*Admin Controls (ADMIN_ID):*\n` +
         `• \`.promote <phone> [pair]\` — Promote user & launch their Jaid Maiden bot\n` +
