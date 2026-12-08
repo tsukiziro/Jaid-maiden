@@ -38,6 +38,7 @@ import {
 } from "./db.js";
 import { cleanupFile, downloadVideoWithYtDlp } from "./media.js";
 import { normalizeUserKey, resolveUserContact } from "./dmGuard.js";
+import { getActivityDigest } from "./activityTracker.js";
 import { getPublicBaseUrl, getWebAccountStatus } from "./web.js";
 
 function getQuotedMessage(msg) {
@@ -97,7 +98,8 @@ export async function handleOwnerCommand({
     "whitelist", "unwhitelist", "noblock", "friend", "vip", "resetuser",
     "unblock", "clear", "recap", "setwarn",
     "setimg", "setlimit", "setdelay", "setlang", "lang", "userlimit", "setblock",
-    "usertype", "userlang", "usercfg", "afk", "unafk", "autoaway", "setidle", "persona",
+    "usertype", "userlang", "usercfg", "afk", "unafk", "autoaway", "setidle", "selfchat",
+    "summary", "inbox", "groups", "persona",
     "ask", "search", "tr", "dl", "video", "note", "notes", "delnote",
     "task", "tasks", "done", "savesticker", "sticker", "stickers",
     "delsticker", "save", "info", "id", "del",
@@ -157,7 +159,9 @@ export async function handleOwnerCommand({
       `• \`.userlang [phone] <1-4 | hindi|hindi+english|english|urdu|reset>\` — Set per-user language\n` +
       `• \`.usercfg [phone]\` — View per-user limits, types & languages\n` +
       `• \`.afk [reason]\` / \`.unafk\` — Force AFK mode on or off\n` +
-      `• \`.autoaway <on|off>\` / \`.setidle <mins>\` — Auto-pause bot when you're active\n\n` +
+      `• \`.autoaway <on|off>\` / \`.setidle <mins>\` — Auto-pause bot when you're active\n` +
+      `• \`.selfchat <on|off>\` — Enable/disable AI chat in Self-Chat (commands always work)\n` +
+      `• \`.summary [today|yesterday]\` (or \`.inbox\` / \`.groups\`) — Today/Yesterday DM & group summary\n\n` +
       `*Secretary (Notes & Tasks):*\n` +
       `• \`.note Title | Content\` — Save note\n` +
       `• \`.notes\` / \`.delnote Title\` — List or delete notes\n` +
@@ -206,7 +210,7 @@ export async function handleOwnerCommand({
       `• DM Warning: *${state.warnEnabled !== false ? "ON 🔔" : "OFF 🔕"}* (Block after \`${state.maxAiReplies}\` msgs)\n` +
       `• Default Language: \`${state.defaultLanguage || "english"}\` | Delay: \`${delayTxt}\` | User Rules: \`${customUsersCount}\`\n` +
       `• Master Status: ${dmGuard.getActivitySummary(state)}\n` +
-      `• Auto-Away: \`${state.autoAwayEnabled !== false ? `ON (${state.idleMinutes ?? 2}m idle)` : "OFF"}\`\n` +
+      `• Auto-Away: \`${state.autoAwayEnabled !== false ? `ON (${state.idleMinutes ?? 2}m idle)` : "OFF"}\` | Self-Chat AI: \`${state.selfChatAiEnabled !== false ? "ON" : "OFF"}\`\n` +
       `• AFK Mode: \`${state.afkReason || "OFF"}\`\n` +
       `• Paused / Whitelisted: \`${state.pausedChats.length}\` / \`${state.whitelistedChats.length}\`\n` +
       `• RAM Cached Chats: \`${getCachedChatCount(accountId)}/${MAX_CACHED_CHATS}\`\n` +
@@ -266,13 +270,20 @@ export async function handleOwnerCommand({
         `_Scan the QR code (or open the link / enter the pairing code) in WhatsApp → Linked Devices to run ${BOT_NAME} on their account!_`;
 
       if (result.qrBuffer && !usePairing) {
-        if (isSelfChat || isRemoteAdmin) {
-          await sendSafe(chatId, { image: result.qrBuffer, caption }, quoteOpt);
+        if (!isSelfChat && !isRemoteAdmin) {
+          // Send QR scanner + link directly in the user's DM where Admin typed .promote
+          await sendSafe(chatId, { image: result.qrBuffer, caption });
+          await notifySelf(`✅ Promoted \`${targetPhone}\` and sent their QR + link in DM.\n🔗 ${portalUrl}`);
         } else {
-          await notifySelf({ image: result.qrBuffer, caption });
+          await sendSafe(chatId, { image: result.qrBuffer, caption }, quoteOpt);
         }
       } else {
-        await respond(caption);
+        if (!isSelfChat && !isRemoteAdmin) {
+          await sendSafe(chatId, { text: caption });
+          await notifySelf(`✅ Promoted \`${targetPhone}\` in DM.\n🔗 ${portalUrl}`);
+        } else {
+          await respond(caption);
+        }
       }
       return;
     }
@@ -396,14 +407,15 @@ export async function handleOwnerCommand({
   }
 
   if (cmd === "recap") {
+    const label = await resolveTargetLabel();
     const hist = getHistory(accountId, chatId);
     if (hist.length === 0) {
-      await notifySelf(`📭 No recent messages in RAM for \`${chatId}\`.`);
+      await notifySelf(`📭 No recent messages in RAM for *${label}*.`);
       return;
     }
     const transcript = hist.map((h) => `${h.role}: ${h.content}`).join("\n");
     const summary = await summarizeText(transcript, "groq");
-    await notifySelf(`📋 *DM Recap (\`${chatId}\`)*\n\n${summary}`);
+    await notifySelf(`📋 *DM Recap (${label})*\n\n${summary}`);
     return;
   }
 
@@ -788,6 +800,71 @@ export async function handleOwnerCommand({
     return;
   }
 
+  if (cmd === "selfchat") {
+    const val = arg.toLowerCase();
+    if (val !== "on" && val !== "off") {
+      await respond(
+        `💬 Self-Chat AI is currently *${state.selfChatAiEnabled !== false ? "ON" : "OFF"}*.\nUsage: \`.selfchat on\` or \`.selfchat off\``
+      );
+      return;
+    }
+    state.selfChatAiEnabled = val === "on";
+    await saveBotState(state, accountId);
+    await respond(
+      state.selfChatAiEnabled
+        ? `✅ Self-Chat AI *ON* — ${BOT_NAME} will chat with you normally in Message Yourself.`
+        : `🔕 Self-Chat AI *OFF* — Only \`.commands\` will run in Message Yourself until you send \`.selfchat on\`.`
+    );
+    return;
+  }
+
+  if (cmd === "summary" || cmd === "inbox" || cmd === "groups") {
+    const low = arg.toLowerCase();
+    const dayFilter =
+      low === "today" || low === "aaj"
+        ? "today"
+        : low === "yesterday" || low === "kal"
+        ? "yesterday"
+        : "both";
+    const digest = getActivityDigest(accountId, dayFilter);
+    const label = dayFilter === "both" ? "Today & Yesterday" : dayFilter === "today" ? "Today" : "Yesterday";
+
+    if (digest.dmSenders.length === 0 && digest.groups.length === 0) {
+      await respond(`📭 No DMs or Group messages recorded for *${label}* yet.`);
+      return;
+    }
+
+    const sections = [`📊 *WhatsApp Activity Summary (${label})*\n`];
+    if (cmd !== "groups" && digest.dmSenders.length > 0) {
+      sections.push(`*Direct Messages (${digest.totalDmCount}):*`);
+      for (const d of digest.dmSenders.slice(0, 12)) {
+        const lastSample = d.snippets[d.snippets.length - 1] || "";
+        sections.push(
+          `• *${d.senderName}* (${d.phoneLabel || "private"}) — ${d.count} msg(s)${lastSample ? `: _"${lastSample.slice(0, 70)}"_` : ""}`
+        );
+      }
+      sections.push("");
+    }
+
+    if (cmd !== "inbox" && digest.groups.length > 0) {
+      sections.push(`*Groups (${digest.groups.length} active):*`);
+      for (const g of digest.groups.slice(0, 6)) {
+        let gSummary = "";
+        try {
+          gSummary = await summarizeText(
+            `Summarize this WhatsApp group "${g.groupName}" discussion in 1-2 short bullet lines:\n${g.messages.join("\n")}`,
+            "groq"
+          );
+        } catch {
+          gSummary = g.messages.slice(-2).join(" | ");
+        }
+        sections.push(`• *${g.groupName}* (${g.count} msgs):\n${gSummary}`);
+      }
+    }
+
+    await respond(sections.join("\n"));
+    return;
+  }
   if (cmd === "persona") {
     if (!arg) {
       await respond("Usage: `.persona <new instructions>` or `.persona reset`");
@@ -1039,6 +1116,9 @@ export async function handleOwnerCommand({
   if (cmd === "info" || cmd === "id") {
     const quoted = getQuotedMessage(msg);
     const targetJid = quoted?.key?.participant || chatId;
-    await respond(`🪪 *Chat / User Info*\n• Chat JID: \`${chatId}\`\n• Target JID: \`${targetJid}\``);
+    const contact = await resolveUserContact(sock, msg, targetJid);
+    await respond(
+      `🪪 *User Info*\n• Name: *${contact.displayName}*\n• Number: \`${contact.phoneLabel}\``
+    );
   }
 }

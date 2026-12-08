@@ -24,6 +24,14 @@ import {
 import { clearPersistentAuthState, usePersistentAuthState } from "./mongoAuth.js";
 import { generateAiReply, transcribeVoiceNote } from "./ai.js";
 import { DmGuard, resolveUserContact } from "./dmGuard.js";
+import {
+  getCachedGroupName,
+  recordDmActivity,
+  recordGroupActivity,
+  rememberContactName,
+  rememberGroupName,
+  rememberLidPn,
+} from "./activityTracker.js";
 import { handleOwnerCommand } from "./commands.js";
 import {
   getPublicBaseUrl,
@@ -190,6 +198,31 @@ class AccountManager {
 
         sock.ev.on("creds.update", saveCreds);
 
+        sock.ev.on("contacts.upsert", (contacts) => {
+          for (const c of contacts || []) {
+            if (c.lid && c.id?.endsWith("@s.whatsapp.net")) rememberLidPn(c.lid, c.id);
+            if (c.lid && c.phoneNumber) rememberLidPn(c.lid, `${c.phoneNumber.replace(/\D/g, "")}@s.whatsapp.net`);
+            const cName = c.name || c.notify || c.verifiedName;
+            if (c.id && cName) rememberContactName(c.id, cName);
+            if (c.lid && cName) rememberContactName(c.lid, cName);
+          }
+        });
+
+        sock.ev.on("contacts.update", (contacts) => {
+          for (const c of contacts || []) {
+            if (c.lid && c.id?.endsWith("@s.whatsapp.net")) rememberLidPn(c.lid, c.id);
+            const cName = c.name || c.notify || c.verifiedName;
+            if (c.id && cName) rememberContactName(c.id, cName);
+            if (c.lid && cName) rememberContactName(c.lid, cName);
+          }
+        });
+
+        sock.ev.on("lid-mapping.update", (mappings) => {
+          for (const m of Array.isArray(mappings) ? mappings : [mappings]) {
+            if (m?.lid && m?.pn) rememberLidPn(m.lid, m.pn);
+          }
+        });
+
         sock.ev.on("connection.update", async (update) => {
           const { connection, lastDisconnect, qr } = update;
 
@@ -266,11 +299,41 @@ class AccountManager {
               const chatId = msg.key.remoteJid;
               if (botSentIds.has(msg.key.id)) continue;
 
-              // If owner manually texted in a group chat, mark owner as active
-              if (msg.key.fromMe && chatId?.endsWith("@g.us")) {
-                dmGuard.recordOwnerActivity(true);
+              // Silently track group messages for Today/Yesterday summaries (NEVER reply in groups/channels!)
+              if (chatId?.endsWith("@g.us")) {
+                if (msg.key.fromMe) {
+                  dmGuard.recordOwnerActivity(true);
+                }
+                const grpText = extractIncomingText(msg);
+                if (grpText) {
+                  let gName = getCachedGroupName(chatId);
+                  if (!gName) {
+                    try {
+                      const meta = await sock.groupMetadata(chatId);
+                      if (meta?.subject) {
+                        gName = meta.subject;
+                        rememberGroupName(chatId, gName);
+                      }
+                    } catch {}
+                  }
+                  const participant = msg.key.participant || "";
+                  const pContact = participant
+                    ? await resolveUserContact(sock, msg, participant)
+                    : { phoneLabel: "", displayName: "Member" };
+                  const sName = msg.key.fromMe
+                    ? ownerName
+                    : msg.pushName || pContact.displayName || "Member";
+                  recordGroupActivity(accountId, {
+                    groupJid: chatId,
+                    groupName: gName,
+                    senderName: sName,
+                    phoneLabel: pContact.rawDigits ? `+${pContact.rawDigits}` : "",
+                    text: grpText,
+                  });
+                }
               }
 
+              // Strictly DM-only: ignore groups (@g.us), channels (@newsletter), broadcasts & statuses
               if (!isDirectChat(chatId)) continue;
 
               touchWebActivity(accountId);
@@ -318,6 +381,9 @@ class AccountManager {
                 }
 
                 if (selfChat && text) {
+                  if (state.selfChatAiEnabled === false) {
+                    continue;
+                  }
                   logInfo(`[SelfChat:${accountId}] Received message (${text.length} chars)`);
                   await sock.sendPresenceUpdate("composing", chatId).catch(() => {});
                   const aiRes = await generateAiReply({
@@ -366,7 +432,17 @@ class AccountManager {
                 if (handled !== false) continue;
               }
 
-              const senderName = msg.pushName || chatId.split("@")[0];
+              const senderName =
+                msg.pushName && !/^\d{10,}$/.test(msg.pushName)
+                  ? msg.pushName
+                  : senderContact.displayName || msg.pushName || "User";
+              if (senderName) rememberContactName(chatId, senderName);
+              recordDmActivity(accountId, {
+                chatId,
+                senderName,
+                phoneLabel: senderContact.rawDigits ? `+${senderContact.rawDigits}` : senderContact.phoneLabel,
+                text,
+              });
               logInfo(`[DM:${accountId}] From ${senderName} (${senderContact.phoneLabel})`);
               await dmGuard.handleIncomingDm({
                 sock,

@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import Groq, { toFile } from "groq-sdk";
 import { GoogleGenAI } from "@google/genai";
 import { search as ddgSearch, SafeSearchType } from "duck-duck-scrape";
+import { formatActivityContextForAi } from "./activityTracker.js";
 import {
   BOT_NAME,
   DEFAULT_DM_SYSTEM_PROMPT,
@@ -301,7 +302,23 @@ export async function generateAiReply({
     }
   }
 
-  const finalUserPrompt = `${userMessage}${webContext}`;
+  let activityContext = "";
+  if (
+    isSelfChat &&
+    /\b(aaj|kal|today|yesterday|msg|msgs|message|messages|kaha|kidhar|kisne|kaun|who|group|groups|summary|inbox|recap)\b/i.test(
+      userMessage
+    )
+  ) {
+    const dayFilter = /\byesterday|kal\b/i.test(userMessage) && !/\btoday|aaj\b/i.test(userMessage)
+      ? "yesterday"
+      : /\btoday|aaj\b/i.test(userMessage) && !/\byesterday|kal\b/i.test(userMessage)
+      ? "today"
+      : "both";
+    const digest = formatActivityContextForAi(accountId, dayFilter);
+    activityContext = `\n\n[Master's WhatsApp Activity (${dayFilter.toUpperCase()} ONLY — use ONLY this real data, never invent senders/numbers)]:\n${digest}`;
+  }
+
+  const finalUserPrompt = `${userMessage}${webContext}${activityContext}`;
   const messages = [
     { role: "system", content: systemPrompt },
     ...history.map((m) => ({ role: m.role, content: m.content })),

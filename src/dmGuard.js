@@ -1,5 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
+import { jidNormalizedUser } from "@whiskeysockets/baileys";
+import {
+  getCachedContactName,
+  getCachedPnForLid,
+  rememberContactName,
+  rememberLidPn,
+} from "./activityTracker.js";
 import {
   ALLOWED_LANGUAGES,
   BASE_DIR,
@@ -33,22 +40,50 @@ export function normalizeUserKey(jidOrPhone) {
 
 export async function resolveUserContact(sock, msg, chatId) {
   let pnJid = "";
-  const alt = msg?.key?.remoteJidAlt;
-  if (alt && alt.endsWith("@s.whatsapp.net")) {
-    pnJid = alt;
-  } else if (chatId.endsWith("@s.whatsapp.net")) {
-    pnJid = chatId;
-  } else if (chatId.endsWith("@lid")) {
+  const candidates = [msg?.key?.remoteJidAlt, msg?.key?.participantAlt, chatId];
+  for (const c of candidates) {
+    if (c && String(c).endsWith("@s.whatsapp.net")) {
+      pnJid = jidNormalizedUser(String(c));
+      break;
+    }
+  }
+
+  if (pnJid && chatId?.endsWith("@lid")) {
+    rememberLidPn(chatId, pnJid);
+  }
+
+  if (!pnJid && chatId?.endsWith("@lid")) {
+    pnJid = getCachedPnForLid(chatId);
+  }
+
+  if (!pnJid && chatId?.endsWith("@lid")) {
     try {
       const mapped = await sock?.signalRepository?.lidMapping?.getPNForLID?.(chatId);
-      if (mapped) pnJid = mapped;
+      if (mapped) {
+        pnJid = jidNormalizedUser(mapped);
+        if (pnJid.endsWith("@s.whatsapp.net")) {
+          rememberLidPn(chatId, pnJid);
+        }
+      }
     } catch {}
   }
 
   const mentionJid = pnJid || chatId;
-  const rawDigits = mentionJid.split("@")[0].split(":")[0].replace(/\D/g, "");
-  const phoneLabel = rawDigits ? `+${rawDigits}` : mentionJid;
-  return { mentionJid, rawDigits, phoneLabel };
+  const isLidOnly = mentionJid.endsWith("@lid") && !pnJid;
+  const rawDigits = !isLidOnly ? mentionJid.split("@")[0].split(":")[0].replace(/\D/g, "") : "";
+  const cachedName =
+    getCachedContactName(mentionJid) || getCachedContactName(chatId) || msg?.pushName || "";
+  if (cachedName) {
+    rememberContactName(mentionJid, cachedName);
+    if (chatId) rememberContactName(chatId, cachedName);
+  }
+
+  const phoneLabel = rawDigits
+    ? `+${rawDigits}`
+    : cachedName
+    ? `${cachedName} (private number)`
+    : "Private WhatsApp ID";
+  return { mentionJid, rawDigits, phoneLabel, displayName: cachedName || phoneLabel };
 }
 
 export class DmGuard {
@@ -273,6 +308,8 @@ export class DmGuard {
     const userLanguage = this.getUserLanguage(lookupJid, state);
     const action = isWhitelisted ? "ai" : this.evaluateAction(lookupJid, state);
     const mentionTag = contact.rawDigits ? ` (@${contact.rawDigits})` : "";
+    const resolvedName =
+      senderName && !/^\d{10,}$/.test(senderName) ? senderName : contact.displayName || senderName;
 
     if (action === "block") {
       try {
@@ -283,7 +320,7 @@ export class DmGuard {
         await notifySelf({
           text:
             `🚫 *Auto-Blocked After ${limit} Messages*\n` +
-            `• Name: *${senderName}*\n` +
+            `• Name: *${resolvedName}*\n` +
             `• Number: ${contact.phoneLabel}${mentionTag}`,
           mentions: [contact.mentionJid],
         });
@@ -358,7 +395,7 @@ export class DmGuard {
         await notifySelf({
           text:
             `🚨 *Instant Auto-Block (Inappropriate/NSFW)*\n` +
-            `• Name: *${senderName}*\n` +
+            `• Name: *${resolvedName}*\n` +
             `• Number: ${contact.phoneLabel}${mentionTag}\n` +
             `• Message: _${text.slice(0, 120)}_`,
           mentions: [contact.mentionJid],
@@ -380,7 +417,7 @@ export class DmGuard {
           await notifySelf({
             text:
               `🚨 *Auto-Blocked (3 Rude Messages)*\n` +
-              `• Name: *${senderName}*\n` +
+              `• Name: *${resolvedName}*\n` +
               `• Number: ${contact.phoneLabel}${mentionTag}\n` +
               `• Last message: _${text.slice(0, 120)}_`,
             mentions: [contact.mentionJid],
@@ -397,7 +434,7 @@ export class DmGuard {
       await notifySelf({
         text:
           `🚨 *Urgent DM Alert*\n` +
-          `• Name: *${senderName}*\n` +
+          `• Name: *${resolvedName}*\n` +
           `• Number: ${contact.phoneLabel}${mentionTag}\n` +
           `• Message: _${text.slice(0, 250)}_`,
         mentions: [contact.mentionJid],

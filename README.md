@@ -130,6 +130,8 @@ Send any command in **Message Yourself** (or inside a DM — DM commands auto-de
 | `.setimg [url\|reset]` | Owner | Set warning image URL or reply to any photo with `.setimg` |
 | `.afk [reason]` / `.unafk` | Owner | Force AFK mode on or clear AFK status |
 | `.autoaway <on\|off>` / `.setidle <mins>` | Owner | Auto-pause DM replies while you are active/online (default `2m`) |
+| `.selfchat <on\|off>` | Owner | Enable/disable AI chat in Self-Chat (commands always work) |
+| `.summary [today\|yesterday]` | Owner | Summary of Today & Yesterday DMs (with numbers) & Group highlights |
 | `.persona <text\|reset>` | Owner | Customize maid personality |
 | `.ask <query>` / `.search <query>` | Owner | Live DuckDuckGo web search + AI answer |
 | `.tr [lang]` | Owner | Reply to a message to translate it |
