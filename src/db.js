@@ -12,7 +12,7 @@ import {
   MONGO_DB_NAME,
   MONGO_URI,
 } from "./config.js";
-import { DEFAULT_CHARACTERS, mergeBuiltinCharacters } from "./characters.js";
+import { DEFAULT_CHARACTERS, mergeBuiltinCharacters, syncStateBuiltinPresets } from "./characters.js";
 
 const LOCAL_STATE_FILE = path.join(DATA_DIR, "state.json");
 const LOCAL_PROMOTED_FILE = path.join(DATA_DIR, "promoted_users.json");
@@ -137,7 +137,9 @@ export async function loadBotState(accountId = "primary") {
         for (const key of Object.keys(defaults)) {
           if (doc[key] !== undefined) merged[key] = doc[key];
         }
-        merged.characters = mergeBuiltinCharacters(merged.characters);
+        if (syncStateBuiltinPresets(merged)) {
+          await saveBotState(merged, accountId);
+        }
         return merged;
       }
     } catch (err) {
@@ -146,7 +148,7 @@ export async function loadBotState(accountId = "primary") {
   }
   const allLocal = readJson(LOCAL_STATE_FILE, {});
   const localMerged = { ...defaults, ...(allLocal[accountId] || {}) };
-  localMerged.characters = mergeBuiltinCharacters(localMerged.characters);
+  syncStateBuiltinPresets(localMerged);
   return localMerged;
 }
 

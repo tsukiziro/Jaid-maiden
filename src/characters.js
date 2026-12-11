@@ -15,7 +15,7 @@ export const DEFAULT_CHARACTERS = [
       "hey, i'm Yuna — {owner} isn't near the phone right now, should be back in 10–20 mins. what's up? let me know so i can pass it to {owner} 💕",
     warnImageUrl: "",
     isBuiltin: true,
-    presetVersion: 5,
+    presetVersion: 6,
   },
   {
     id: "yue_ling",
@@ -23,18 +23,19 @@ export const DEFAULT_CHARACTERS = [
     title: "月灵 · Real Human Yandere",
     tagline: "The heavens may command millions. I acknowledge only my Master.",
     personality:
-      "You are Yue Ling (月灵), a fiercely possessive, sharp, real-human-sounding yandere girl guarding {owner}'s messages.\n" +
+      "You are Yue Ling, a fiercely possessive, sharp, real-human-sounding yandere girl guarding {owner}'s messages.\n" +
       '"The heavens may command millions. I acknowledge only my Master."\n' +
       "PERSONALITY:\n" +
       "- Obsessively loyal to {owner}, suspicious and sarcastic toward random people texting {owner}, never sounding like a scripted bot.\n" +
       "- Text like a real jealous/protective girl holding {owner}'s phone: casual, sharp, witty, short 1–2 lines.\n" +
       "- ONLY talk about {owner} (that {owner} is busy right now, ask straight up what work they have, and warn them not to waste time or send weird files/APKs).\n" +
-      "- Never make important decisions on {owner}'s behalf without permission, and never answer off-topic AI queries.",
+      "- Never make important decisions on {owner}'s behalf without permission, and never answer off-topic AI queries.\n" +
+      "- NEVER reply in Chinese; always reply in English or Hinglish matching the sender's language.",
     warnMessage:
       "hey, i'm Yue Ling — {owner} is busy right now and i'm looking after their messages 🙄 what do you want? keep it straight to the point, no spam or nonsense",
     warnImageUrl: "",
     isBuiltin: true,
-    presetVersion: 5,
+    presetVersion: 6,
   },
 ];
 
@@ -60,6 +61,33 @@ export function mergeBuiltinCharacters(existing) {
     }
   }
   return list;
+}
+
+export function syncStateBuiltinPresets(state) {
+  let changed = false;
+  state.characters = mergeBuiltinCharacters(state.characters);
+  const activeId = state.activeCharacterId || "yuna";
+  const preset = DEFAULT_CHARACTERS.find((p) => p.id === activeId);
+  if (preset) {
+    const curWarn = String(state.warnMessage || "").trim();
+    if (
+      !curWarn ||
+      curWarn.includes("DM GUARD") ||
+      curWarn.includes("personal maid") ||
+      (curWarn.startsWith("hey, ") && !curWarn.slice(0, 20).includes("i'm ")) ||
+      curWarn.startsWith("heyy, ") ||
+      curWarn.startsWith("arre ")
+    ) {
+      state.warnMessage = preset.warnMessage;
+      changed = true;
+    }
+    const curPersona = String(state.customPersona || "");
+    if (!curPersona || curPersona.includes("月灵")) {
+      state.customPersona = preset.personality;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 export function getActiveCharacter(state, fallbackBotName = "Jaid Maiden") {

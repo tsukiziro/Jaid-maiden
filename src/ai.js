@@ -27,7 +27,7 @@ const execFileAsync = promisify(execFile);
 const groq = GROQ_API_KEY ? new Groq({ apiKey: GROQ_API_KEY }) : null;
 const gemini = GEMINI_API_KEY ? new GoogleGenAI({ apiKey: GEMINI_API_KEY }) : null;
 
-const GROQ_MODELS = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"];
+const GROQ_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"];
 const GEMINI_MODEL = "gemini-2.5-flash";
 
 // RAM-only LRU chat histories (keyed by `${accountId}:${chatId}`)
