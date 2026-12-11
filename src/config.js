@@ -37,6 +37,16 @@ export const DEFAULT_IDLE_MINUTES = Number(process.env.DEFAULT_IDLE_MINUTES || 2
 export const DEFAULT_LANGUAGE = (process.env.DEFAULT_LANGUAGE || "english").trim().toLowerCase();
 export const PORT = Number(process.env.PORT || 8080);
 
+// Dashboard Admin Auth, CORS & RAM Protection
+export const ADMIN_USER = (process.env.ADMIN_USER || "admin").trim();
+export const ADMIN_PASS = (process.env.ADMIN_PASS || "").trim();
+export const JWT_SECRET = (process.env.JWT_SECRET || "").trim();
+export const CORS_ORIGIN = (process.env.CORS_ORIGIN || "*").trim();
+export const MAX_PROMOTED_ACCOUNTS = Math.max(
+  1,
+  Number(process.env.MAX_PROMOTED_ACCOUNTS || 5)
+);
+
 export const ALLOWED_LANGUAGES = {
   "1": "hindi",
   hindi: "hindi",

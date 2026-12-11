@@ -4,6 +4,18 @@ import { jidNormalizedUser } from "@whiskeysockets/baileys";
 const lidToPnMap = new Map(); // normalized lid -> normalized pnJid (@s.whatsapp.net)
 const contactNames = new Map(); // normalized jid/digits -> display name
 const groupNames = new Map(); // groupJid -> subject
+const MAX_LID_CACHE = 2000;
+const MAX_NAME_CACHE = 2000;
+const MAX_GROUP_CACHE = 500;
+
+function setBoundedMap(map, key, val, limit) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, val);
+  while (map.size > limit) {
+    const oldest = map.keys().next().value;
+    map.delete(oldest);
+  }
+}
 
 // accountId -> { dms: Array<Entry>, groups: Array<Entry> }
 const accountLogs = new Map();
@@ -34,7 +46,7 @@ export function rememberLidPn(lid, pn) {
   const normLid = jidNormalizedUser(lid);
   const normPn = jidNormalizedUser(pn);
   if (normLid.endsWith("@lid") && normPn.endsWith("@s.whatsapp.net")) {
-    lidToPnMap.set(normLid, normPn);
+    setBoundedMap(lidToPnMap, normLid, normPn, MAX_LID_CACHE);
   }
 }
 
@@ -48,9 +60,9 @@ export function rememberContactName(jidOrDigits, name) {
   const clean = String(name).trim();
   if (!clean || /^\d{10,}$/.test(clean)) return;
   const norm = jidNormalizedUser(jidOrDigits);
-  contactNames.set(norm, clean);
+  setBoundedMap(contactNames, norm, clean, MAX_NAME_CACHE);
   const digits = norm.split("@")[0].replace(/\D/g, "");
-  if (digits) contactNames.set(digits, clean);
+  if (digits) setBoundedMap(contactNames, digits, clean, MAX_NAME_CACHE);
 }
 
 export function getCachedContactName(jidOrDigits) {
@@ -63,7 +75,7 @@ export function getCachedContactName(jidOrDigits) {
 
 export function rememberGroupName(groupJid, subject) {
   if (groupJid && subject) {
-    groupNames.set(groupJid, String(subject).trim());
+    setBoundedMap(groupNames, groupJid, String(subject).trim(), MAX_GROUP_CACHE);
   }
 }
 
@@ -185,3 +197,4 @@ export function formatActivityContextForAi(accountId, dayFilter = "both") {
 
   return lines.join("\n");
 }
+

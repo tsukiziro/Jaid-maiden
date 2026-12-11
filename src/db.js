@@ -189,7 +189,7 @@ export async function saveBotState(state, accountId = "primary") {
 }
 
 // ─── Promoted Users Registry (Admin-controlled multi-user access) ────────────
-export async function promoteUser(phone, promotedBy = "admin") {
+export async function promoteUser(phone, promotedBy = "admin", meta = {}) {
   const cleanPhone = String(phone).replace(/\D/g, "");
   if (!cleanPhone) throw new Error("Invalid phone number");
   const record = {
@@ -197,6 +197,9 @@ export async function promoteUser(phone, promotedBy = "admin") {
     phone: cleanPhone,
     promoted: true,
     promotedBy,
+    plan: meta.plan || "premium",
+    expiresAt: meta.expiresAt || null,
+    note: meta.note || "",
     promotedAt: new Date().toISOString(),
   };
 

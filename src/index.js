@@ -11,6 +11,7 @@ import {
   ADMIN_ID,
   BOT_NAME,
   DEFAULT_OWNER_NAME,
+  MAX_PROMOTED_ACCOUNTS,
   PAIRING_PHONE,
 } from "./config.js";
 import {
@@ -37,6 +38,7 @@ import {
   getPublicBaseUrl,
   pushWebLog,
   removeWebAccount,
+  setWebAccountManager,
   setWebConnectionState,
   setWebPairingCode,
   setWebQr,
@@ -475,9 +477,17 @@ class AccountManager {
     };
   }
 
-  async promoteAndStart(phone, { usePairing = false } = {}) {
+  async promoteAndStart(phone, { usePairing = false, plan = "premium", expiresAt = null, note = "" } = {}) {
     const cleanPhone = String(phone).replace(/\D/g, "");
-    await promoteUser(cleanPhone, ADMIN_ID || "primary");
+    if (!cleanPhone) throw new Error("Invalid phone number");
+    const existingPromoted = await listPromotedUsers();
+    const alreadyExists = existingPromoted.some((u) => u.phone === cleanPhone);
+    if (!alreadyExists && existingPromoted.length >= MAX_PROMOTED_ACCOUNTS) {
+      throw new Error(
+        `Promoted account limit reached (${MAX_PROMOTED_ACCOUNTS}) to protect server RAM. Demote an unused user or increase MAX_PROMOTED_ACCOUNTS.`
+      );
+    }
+    await promoteUser(cleanPhone, ADMIN_ID || "primary", { plan, expiresAt, note });
     await this.startAccount(cleanPhone, {
       pairingPhone: usePairing ? cleanPhone : "",
     });
@@ -486,6 +496,38 @@ class AccountManager {
       status: webState.status,
       pairingCode: webState.pairingCode,
       qrBuffer: webState.qrBuffer,
+      qrDataUrl: webState.qrDataUrl,
+    };
+  }
+
+  async restartForPairing(accountId, pairingPhone = "") {
+    const cleanAccount = String(accountId || "primary").trim();
+    const cleanPhone = String(pairingPhone || "").replace(/\D/g, "");
+    const existing = this.sessions.get(cleanAccount);
+    if (existing) {
+      await existing.stop();
+    }
+    await this.startAccount(cleanAccount, { pairingPhone: cleanPhone });
+    const webState = await waitForAccountAuth(cleanAccount, 8000);
+    return {
+      status: webState.status,
+      pairingCode: webState.pairingCode,
+      qrDataUrl: webState.qrDataUrl,
+    };
+  }
+
+  async logoutAndReset(accountId) {
+    const cleanAccount = String(accountId || "primary").trim();
+    const existing = this.sessions.get(cleanAccount);
+    if (existing) {
+      await existing.stop();
+    }
+    await clearPersistentAuthState(cleanAccount);
+    await this.startAccount(cleanAccount);
+    const webState = await waitForAccountAuth(cleanAccount, 8000);
+    return {
+      status: webState.status,
+      qrDataUrl: webState.qrDataUrl,
     };
   }
 
@@ -505,6 +547,7 @@ async function main() {
   startWebServer();
 
   const manager = new AccountManager();
+  setWebAccountManager(manager);
   await manager.startAccount("primary", { pairingPhone: PAIRING_PHONE });
 
   const promoted = await listPromotedUsers();

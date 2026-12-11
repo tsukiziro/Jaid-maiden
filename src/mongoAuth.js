@@ -20,16 +20,37 @@ export async function usePersistentAuthState(accountId = "primary") {
 
   const col = db.collection("wa_auth");
   const cache = new Map(); // keyId -> deserialized object | null
+  const MAX_AUTH_CACHE_KEYS = 800;
 
-  // Preload all existing auth docs for this account in 1 query for instant RAM reads
+  const setCache = (keyId, val) => {
+    if (cache.has(keyId)) cache.delete(keyId);
+    cache.set(keyId, val);
+    while (cache.size > MAX_AUTH_CACHE_KEYS) {
+      let evicted = false;
+      for (const k of cache.keys()) {
+        if (k !== "creds") {
+          cache.delete(k);
+          evicted = true;
+          break;
+        }
+      }
+      if (!evicted) break;
+    }
+  };
+
+  // Preload recent auth docs for this account (capped to stay RAM-safe on Render 512MB)
   try {
-    const docs = await col.find({ accountId }).toArray();
+    const docs = await col
+      .find({ accountId })
+      .sort({ updatedAt: -1 })
+      .limit(MAX_AUTH_CACHE_KEYS)
+      .toArray();
     for (const doc of docs) {
       const keyId = doc._id.startsWith(`${accountId}:`)
         ? doc._id.slice(accountId.length + 1)
         : doc._id;
       if (doc.data) {
-        cache.set(keyId, JSON.parse(doc.data, BufferJSON.reviver));
+        setCache(keyId, JSON.parse(doc.data, BufferJSON.reviver));
       }
     }
     console.log(`[Auth:${accountId}] Preloaded ${cache.size} auth keys from MongoDB.`);
@@ -38,15 +59,19 @@ export async function usePersistentAuthState(accountId = "primary") {
   }
 
   const readData = async (keyId) => {
-    if (cache.has(keyId)) return cache.get(keyId);
+    if (cache.has(keyId)) {
+      const val = cache.get(keyId);
+      setCache(keyId, val);
+      return val;
+    }
     try {
       const doc = await col.findOne({ _id: `${accountId}:${keyId}` });
       if (!doc?.data) {
-        cache.set(keyId, null);
+        setCache(keyId, null);
         return null;
       }
       const parsed = JSON.parse(doc.data, BufferJSON.reviver);
-      cache.set(keyId, parsed);
+      setCache(keyId, parsed);
       return parsed;
     } catch {
       return null;
@@ -54,7 +79,7 @@ export async function usePersistentAuthState(accountId = "primary") {
   };
 
   const writeData = async (keyId, data) => {
-    cache.set(keyId, data);
+    setCache(keyId, data);
     const serialized = JSON.stringify(data, BufferJSON.replacer);
     await col.updateOne(
       { _id: `${accountId}:${keyId}` },
@@ -113,7 +138,7 @@ export async function usePersistentAuthState(accountId = "primary") {
               const keyId = `${category}-${id}`;
               const fullId = `${accountId}:${keyId}`;
               if (value) {
-                cache.set(keyId, value);
+                setCache(keyId, value);
                 ops.push({
                   updateOne: {
                     filter: { _id: fullId },
