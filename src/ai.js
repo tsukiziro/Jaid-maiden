@@ -152,17 +152,7 @@ export function buildSystemPrompt({
       "- If the user initiates dirty, sexual, explicit, or NSFW talk, append `[DIRTY]`.";
   }
 
-  const nowLabel = new Intl.DateTimeFormat("en-IN", {
-    timeZone: TIMEZONE || "Asia/Kolkata",
-    weekday: "long",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  }).format(new Date());
-  prompt += `\nCURRENT LIVE DATE & TIME (${TIMEZONE || "Asia/Kolkata"}): ${nowLabel}. Always use this exact live date/time if asked!`;
+  prompt += `\nIMPORTANT: NEVER include timestamps, dates, or 【...】 tags at the end of your replies unless the user explicitly asks what time or date it is.`;
 
   if (stickerTags.length > 0) {
     prompt += `\nAVAILABLE STICKER TAGS: ${stickerTags.join(", ")}. Include [STICKER: <tag>] only if appropriate.`;
@@ -332,22 +322,38 @@ export async function generateAiReply({
     }
   }
 
+  let liveTimeContext = "";
+  if (/\b(time|date|day|tarikh|samay|baje|baja|clock|waqt|kitna baja|kya time|aaj kya|aj kya)\b/i.test(userMessage)) {
+    const nowLabel = new Intl.DateTimeFormat("en-IN", {
+      timeZone: TIMEZONE || "Asia/Kolkata",
+      weekday: "long",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    }).format(new Date());
+    liveTimeContext = `\n\n[Live Current Date & Time (${TIMEZONE || "Asia/Kolkata"}): ${nowLabel}]`;
+  }
+
   let activityContext = "";
-  if (isSelfChat) {
-    const wantsFullDigest =
-      /\b(aaj|aj|kal|today|yesterday|msg|msgs|message|messages|kaha|kidhar|kisne|kisko|kaun|kon|who|group|groups|summary|inbox|recap|missed|kisi)\b/i.test(
-        userMessage
-      );
+  if (
+    isSelfChat &&
+    /\b(kisne|kisko|kiska|kisi\s*ne|kaun|kon|who|msg|msgs|message|messages|dm|dms|summary|inbox|recap|missed)\b/i.test(
+      userMessage
+    )
+  ) {
     const dayFilter = /\byesterday|kal\b/i.test(userMessage) && !/\btoday|aaj|aj\b/i.test(userMessage)
       ? "yesterday"
       : /\btoday|aaj|aj\b/i.test(userMessage) && !/\byesterday|kal\b/i.test(userMessage)
       ? "today"
       : "both";
-    const digest = formatActivityContextForAi(accountId, wantsFullDigest ? dayFilter : "today");
-    activityContext = `\n\n[Master's Real WhatsApp Inbox Activity (${(wantsFullDigest ? dayFilter : "today").toUpperCase()} — ONLY use this ground-truth data, NEVER say "nobody messaged" if senders are listed below)]:\n${digest}`;
+    const digest = formatActivityContextForAi(accountId, dayFilter);
+    activityContext = `\n\n[Master's Real WhatsApp Inbox Activity (${dayFilter.toUpperCase()} — ONLY use this ground-truth data, NEVER say "nobody messaged" if senders are listed below)]:\n${digest}`;
   }
 
-  const finalUserPrompt = `${userMessage}${webContext}${activityContext}`;
+  const finalUserPrompt = `${userMessage}${liveTimeContext}${webContext}${activityContext}`;
   const messages = [
     { role: "system", content: systemPrompt },
     ...history.map((m) => ({ role: m.role, content: m.content })),
@@ -384,6 +390,8 @@ export async function generateAiReply({
       sources: [],
     };
   }
+
+  reply = reply.replace(/\s*【[^】]*\b(?:AM|PM|IST|20\d{2})\b[^】]*】/gi, "").trim();
 
   if (saveToHistory && reply) {
     addHistory(accountId, chatId, "user", userMessage);

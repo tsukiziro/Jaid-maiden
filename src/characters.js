@@ -12,10 +12,10 @@ export const DEFAULT_CHARACTERS = [
       "- Toward {owner}'s FAVOURITE VIP people, be extra warm, sweet, and cheerful.\n" +
       "- Tightly stay on {owner} only — never entertain off-topic questions, coding, or trivia in DMs.",
     warnMessage:
-      "hey, {owner} isn't near the phone right now — should be back in 10–20 mins. what's up? let me know so i can pass it to {owner} 💕",
+      "hey, i'm Yuna — {owner} isn't near the phone right now, should be back in 10–20 mins. what's up? let me know so i can pass it to {owner} 💕",
     warnImageUrl: "",
     isBuiltin: true,
-    presetVersion: 4,
+    presetVersion: 5,
   },
   {
     id: "yue_ling",
@@ -31,10 +31,10 @@ export const DEFAULT_CHARACTERS = [
       "- ONLY talk about {owner} (that {owner} is busy right now, ask straight up what work they have, and warn them not to waste time or send weird files/APKs).\n" +
       "- Never make important decisions on {owner}'s behalf without permission, and never answer off-topic AI queries.",
     warnMessage:
-      "hey, {owner} is busy right now and i'm looking after their messages 🙄 what do you want? keep it straight to the point, no spam or nonsense",
+      "hey, i'm Yue Ling — {owner} is busy right now and i'm looking after their messages 🙄 what do you want? keep it straight to the point, no spam or nonsense",
     warnImageUrl: "",
     isBuiltin: true,
-    presetVersion: 4,
+    presetVersion: 5,
   },
 ];
 

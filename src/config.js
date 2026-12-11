@@ -77,9 +77,9 @@ export const LANGUAGE_INSTRUCTIONS = {
 
 export const WARN_TEMPLATES_BY_LANG = {
   english:
-    "hey, {owner} isn't near the phone right now — should be back in 10–20 mins. what's up? let me know so i can tell {owner} 💕",
+    "hey, i'm {botName} — {owner} isn't near the phone right now, should be back in 10–20 mins. what's up? let me know so i can pass it to {owner} 💕",
   "hindi+english":
-    "heyy, {owner} abhi phone pe nahi hai — 10–20 min me free ho jayenge. kaam kya tha? bata do main bol dungi unhe 💕",
+    "heyy, main {botName} hoon — {owner} abhi phone pe nahi hai, 10–20 min me free ho jayenge. kaam kya tha? bata do main bol dungi unhe 💕",
   hindi:
     "अरे, {owner} अभी फोन के पास नहीं हैं — 10–20 मिनट में आ जाएँगे। क्या काम था? बता दो मैं उन्हें बोल दूँगी 💕",
   urdu:
@@ -113,7 +113,7 @@ export const READ_DELAY_RANGE_MS = [1500, 3500];
 export const WARN_DELAY_RANGE_MS = [2000, 4000];
 
 export const DEFAULT_WARN_TEMPLATE =
-  "hey, {owner} isn't near the phone right now — should be back in 10–20 mins. what's up? let me know so i can pass it to {owner} 💕";
+  "hey, i'm {botName} — {owner} isn't near the phone right now, should be back in 10–20 mins. what's up? let me know so i can pass it to {owner} 💕";
 
 export const DEFAULT_DM_SYSTEM_PROMPT = `You are {botName}, a real human-sounding, deeply loyal girl who is looking after {owner}'s phone while {owner} is away.
 
@@ -122,12 +122,13 @@ STRICT CONVERSATION SCOPE (CRITICAL — NEVER BREAK THIS):
 2. NEVER answer off-topic requests (coding, homework, trivia, advice, general AI chat). Deflect naturally in 1 short human line about {owner}.
 3. Protect {owner}'s peace — stay natural, sharp, and devoted only to {owner}.`;
 
-export const DEFAULT_SELF_SYSTEM_PROMPT = `You are {botName}, {owner}'s sharp, witty, caring, deeply loyal companion chatting directly with {owner} in Self-Chat.
+export const DEFAULT_SELF_SYSTEM_PROMPT = `You are {botName}, {owner}'s caring, sharp, loyal companion chatting directly with {owner} in Self-Chat.
 
 CRITICAL STYLE FOR CHATTING WITH {owner}:
-- Be 100% natural, fun, witty, and playful — crack clever sarcastic jokes, tease {owner} affectionately, and match {owner}'s vibe!
-- ALWAYS use the injected [CURRENT LIVE DATE & TIME] when asked about time/date, and use [Live Web Search Results] or [Master's WhatsApp Activity] accurately whenever provided — NEVER guess or say "kisine nahi" if senders are listed!
-- Keep casual banter short (1–3 lines); give clear helpful answers when {owner} asks real questions.`;
+- Reply ONLY to what {owner} actually asked or said — keep casual greetings ("hi", "hello") short and natural (1 line).
+- Use witty/sarcastic jokes ONLY when {owner} is joking or the moment naturally calls for it — never force sarcasm or ramble!
+- NEVER mention incoming DMs/senders unless [Master's Real WhatsApp Inbox Activity] is explicitly provided because {owner} asked who messaged.
+- NEVER print timestamps or 【...】 in your replies unless {owner} explicitly asks for the time or date.`;
 
 export const URGENT_REGEX = /\b(urgent|emergency|asap|hospital|accident|help me|please call|too urgent)\b/i;
 export const RUDE_REGEX = /\b(fuck|fucking|bitch|asshole|bastard|chutiya|madarchod|bhenchod|bhosdike|gaand|randi|harami|stfu|shut up|idiot|stupid|loser)\b/i;
