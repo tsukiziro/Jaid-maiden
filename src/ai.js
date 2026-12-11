@@ -4,6 +4,7 @@ import Groq, { toFile } from "groq-sdk";
 import { GoogleGenAI } from "@google/genai";
 import { search as ddgSearch, SafeSearchType } from "duck-duck-scrape";
 import { formatActivityContextForAi } from "./activityTracker.js";
+import { getActiveCharacter } from "./characters.js";
 import {
   BOT_NAME,
   DEFAULT_DM_SYSTEM_PROMPT,
@@ -94,26 +95,31 @@ export function buildSystemPrompt({
   extraNote = "",
   stickerTags = [],
 }) {
+  const { character: activeChar, botName } = getActiveCharacter(state, BOT_NAME);
   let prompt;
   if (isSelfChat) {
     prompt = DEFAULT_SELF_SYSTEM_PROMPT.replaceAll("{owner}", ownerName).replaceAll(
       "{botName}",
-      BOT_NAME
+      botName
     );
   } else if (userType && userType.toLowerCase() !== "maid") {
     const preset = USER_TYPE_MODES[userType.toLowerCase()];
     const modeInstruction = (preset || userType)
       .replaceAll("{owner}", ownerName)
-      .replaceAll("{botName}", BOT_NAME);
-    prompt = `You are ${BOT_NAME}, ${ownerName}'s personal maid & companion looking after their WhatsApp.\nCONVERSATION MODE FOR THIS USER: ${modeInstruction}`;
+      .replaceAll("{botName}", botName);
+    prompt = `You are ${botName}, ${ownerName}'s personal companion looking after their WhatsApp.\nCONVERSATION MODE FOR THIS USER: ${modeInstruction}`;
   } else if (state.customPersona) {
     prompt = state.customPersona
       .replaceAll("{owner}", ownerName)
-      .replaceAll("{botName}", BOT_NAME);
+      .replaceAll("{botName}", botName);
+  } else if (activeChar?.personality) {
+    prompt = activeChar.personality
+      .replaceAll("{owner}", ownerName)
+      .replaceAll("{botName}", botName);
   } else {
     prompt = DEFAULT_DM_SYSTEM_PROMPT.replaceAll("{owner}", ownerName).replaceAll(
       "{botName}",
-      BOT_NAME
+      botName
     );
   }
 

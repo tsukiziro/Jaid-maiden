@@ -12,6 +12,7 @@ import {
   MONGO_DB_NAME,
   MONGO_URI,
 } from "./config.js";
+import { DEFAULT_CHARACTERS, mergeBuiltinCharacters } from "./characters.js";
 
 const LOCAL_STATE_FILE = path.join(DATA_DIR, "state.json");
 const LOCAL_PROMOTED_FILE = path.join(DATA_DIR, "promoted_users.json");
@@ -46,6 +47,8 @@ export function makeDefaultBotState() {
     userTypes: {},
     userLanguages: {},
     afkReason: null,
+    activeCharacterId: "yuna",
+    characters: DEFAULT_CHARACTERS.map((c) => ({ ...c })),
   };
 }
 
@@ -134,6 +137,7 @@ export async function loadBotState(accountId = "primary") {
         for (const key of Object.keys(defaults)) {
           if (doc[key] !== undefined) merged[key] = doc[key];
         }
+        merged.characters = mergeBuiltinCharacters(merged.characters);
         return merged;
       }
     } catch (err) {
@@ -141,7 +145,9 @@ export async function loadBotState(accountId = "primary") {
     }
   }
   const allLocal = readJson(LOCAL_STATE_FILE, {});
-  return { ...defaults, ...(allLocal[accountId] || {}) };
+  const localMerged = { ...defaults, ...(allLocal[accountId] || {}) };
+  localMerged.characters = mergeBuiltinCharacters(localMerged.characters);
+  return localMerged;
 }
 
 export async function saveBotState(state, accountId = "primary") {
@@ -168,6 +174,8 @@ export async function saveBotState(state, accountId = "primary") {
     userLanguages:
       state.userLanguages && typeof state.userLanguages === "object" ? state.userLanguages : {},
     afkReason: state.afkReason ?? null,
+    activeCharacterId: state.activeCharacterId ?? null,
+    characters: mergeBuiltinCharacters(state.characters),
     updatedAt: new Date(),
   };
 

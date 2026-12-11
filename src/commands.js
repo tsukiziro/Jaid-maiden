@@ -386,9 +386,14 @@ export async function handleOwnerCommand({
 
   if (cmd === "stop") {
     const contact = isSelfChat ? null : await resolveUserContact(sock, msg, chatId);
-    for (const id of [chatId, contact?.mentionJid].filter(Boolean)) {
-      if (!state.pausedChats.includes(id)) state.pausedChats.push(id);
+    const preferredId =
+      contact?.mentionJid && contact.mentionJid.endsWith("@s.whatsapp.net")
+        ? contact.mentionJid
+        : chatId;
+    if (preferredId !== chatId) {
+      state.pausedChats = state.pausedChats.filter((id) => id !== chatId);
     }
+    if (!state.pausedChats.includes(preferredId)) state.pausedChats.push(preferredId);
     await saveBotState(state, accountId);
     const label = contact?.phoneLabel || chatId;
     await respond(`⏸️ Stopped auto-reply for *${label}*. Send \`.start\` there to resume.`);
@@ -435,10 +440,16 @@ export async function handleOwnerCommand({
 
   if (cmd === "whitelist") {
     const contact = isSelfChat ? null : await resolveUserContact(sock, msg, chatId);
-    for (const id of [chatId, contact?.mentionJid].filter(Boolean)) {
-      if (!state.whitelistedChats.includes(id)) state.whitelistedChats.push(id);
-      dmGuard.resetUser(id);
+    const preferredId =
+      contact?.mentionJid && contact.mentionJid.endsWith("@s.whatsapp.net")
+        ? contact.mentionJid
+        : chatId;
+    if (preferredId !== chatId) {
+      state.whitelistedChats = state.whitelistedChats.filter((id) => id !== chatId);
     }
+    if (!state.whitelistedChats.includes(preferredId)) state.whitelistedChats.push(preferredId);
+    dmGuard.resetUser(chatId);
+    dmGuard.resetUser(preferredId);
     await saveBotState(state, accountId);
     const label = contact?.phoneLabel || chatId;
     await respond(`🛡️ Whitelisted *${label}* (exempt from warnings & auto-block).`);

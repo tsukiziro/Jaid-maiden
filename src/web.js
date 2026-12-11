@@ -1,7 +1,13 @@
 import http from "node:http";
 import QRCode from "qrcode";
-import { getActivityDigest } from "./activityTracker.js";
+import {
+  getActivityDigest,
+  getCachedContactName,
+  getCachedPnForLid,
+  rememberLidPn,
+} from "./activityTracker.js";
 import { isAuthConfigured, signJwt, verifyAdminCredentials, verifyJwt } from "./auth.js";
+import { mergeBuiltinCharacters } from "./characters.js";
 import {
   ALLOWED_LANGUAGES,
   BOT_NAME,
@@ -205,6 +211,87 @@ async function getLiveOrStoredState(accountId) {
   return { state, isLive: false, session: null };
 }
 
+async function resolveContactsMeta(state, session, accountId) {
+  const sock = session?.sock;
+  const resolveLidToPn = async (raw) => {
+    const str = String(raw || "").trim();
+    if (!str) return "";
+    if (str.endsWith("@s.whatsapp.net")) return str;
+    const lidCandidate = str.endsWith("@lid") ? str : str.length >= 14 ? `${str}@lid` : "";
+    if (!lidCandidate) return "";
+    let pn = getCachedPnForLid(lidCandidate);
+    if (!pn && sock?.signalRepository?.lidMapping?.getPNForLID) {
+      try {
+        const mapped = await sock.signalRepository.lidMapping.getPNForLID(lidCandidate);
+        if (mapped && String(mapped).includes("@s.whatsapp.net")) {
+          pn = String(mapped).split(":")[0];
+          if (!pn.endsWith("@s.whatsapp.net")) pn = `${pn}@s.whatsapp.net`;
+          rememberLidPn(lidCandidate, pn);
+        }
+      } catch {}
+    }
+    return pn || "";
+  };
+
+  let migrated = false;
+  const normalizeList = async (list) => {
+    const out = [];
+    for (const item of Array.isArray(list) ? list : []) {
+      const str = String(item || "").trim();
+      if (!str) continue;
+      if (str.endsWith("@lid")) {
+        const pn = await resolveLidToPn(str);
+        if (pn) {
+          migrated = true;
+          if (!out.includes(pn)) out.push(pn);
+          continue;
+        }
+      }
+      if (!out.includes(str)) out.push(str);
+    }
+    return out;
+  };
+
+  state.pausedChats = await normalizeList(state.pausedChats);
+  state.whitelistedChats = await normalizeList(state.whitelistedChats);
+  if (migrated) {
+    await saveBotState(state, accountId);
+  }
+
+  const allRaw = [
+    ...(state.favUsers || []),
+    ...(state.pausedChats || []),
+    ...(state.whitelistedChats || []),
+    ...Object.keys(state.userTypes || {}),
+    ...Object.keys(state.userLimits || {}),
+    ...Object.keys(state.userLanguages || {}),
+  ];
+
+  const meta = {};
+  for (const raw of allRaw) {
+    const key = normalizeUserKey(raw);
+    if (!key || meta[key]) continue;
+    const str = String(raw);
+    const isExplicitLid = str.endsWith("@lid");
+    let pn = str.endsWith("@s.whatsapp.net") ? str : await resolveLidToPn(str);
+    const digits = pn ? normalizeUserKey(pn) : key;
+    const name =
+      getCachedContactName(pn || str) ||
+      getCachedContactName(digits) ||
+      getCachedContactName(key) ||
+      "";
+    const looksLid = (isExplicitLid || key.length >= 14) && !pn;
+    meta[key] = {
+      key,
+      digits,
+      phoneLabel: looksLid ? name || "Private WhatsApp ID" : `+${digits}`,
+      name,
+      isLid: looksLid,
+    };
+  }
+  return meta;
+}
+
 function applyStatePatch(state, patch = {}) {
   if (patch.globalPaused !== undefined) state.globalPaused = Boolean(patch.globalPaused);
   if (patch.warnEnabled !== undefined) state.warnEnabled = Boolean(patch.warnEnabled);
@@ -265,6 +352,12 @@ function applyStatePatch(state, patch = {}) {
   }
   if (patch.userLanguages && typeof patch.userLanguages === "object") {
     state.userLanguages = patch.userLanguages;
+  }
+  if (patch.activeCharacterId !== undefined) {
+    state.activeCharacterId = patch.activeCharacterId ? String(patch.activeCharacterId) : null;
+  }
+  if (Array.isArray(patch.characters)) {
+    state.characters = mergeBuiltinCharacters(patch.characters);
   }
 }
 
@@ -443,7 +536,9 @@ async function handleApiRequest(req, res, reqUrl) {
     const sub = accMatch[2] || "";
 
     if (sub === "/state" && req.method === "GET") {
-      const { state, isLive } = await getLiveOrStoredState(accountId);
+      const { state, isLive, session } = await getLiveOrStoredState(accountId);
+      state.characters = mergeBuiltinCharacters(state.characters);
+      const contactMeta = await resolveContactsMeta(state, session, accountId);
       const [notes, tasks, stickerTags] = await Promise.all([
         getNotes(accountId),
         getPendingTasks(accountId),
@@ -465,6 +560,7 @@ async function handleApiRequest(req, res, reqUrl) {
             }
           : null,
         state: { ...state, warnImageBase64: undefined },
+        contactMeta,
         notes,
         tasks,
         stickerTags,
@@ -496,7 +592,7 @@ async function handleApiRequest(req, res, reqUrl) {
         sendJson(req, res, 400, { error: "contact (phone number or JID) is required" });
         return;
       }
-      const { state } = await getLiveOrStoredState(accountId);
+      const { state, session } = await getLiveOrStoredState(accountId);
       const jid = key.includes("@") ? key : `${key}@s.whatsapp.net`;
 
       state.favUsers = Array.isArray(state.favUsers) ? state.favUsers : [];
@@ -507,12 +603,15 @@ async function handleApiRequest(req, res, reqUrl) {
       state.userLanguages = state.userLanguages || {};
 
       if (body.remove === true) {
-        state.favUsers = state.favUsers.filter((x) => x !== key);
-        state.pausedChats = state.pausedChats.filter((x) => normalizeUserKey(x) !== key);
-        state.whitelistedChats = state.whitelistedChats.filter((x) => normalizeUserKey(x) !== key);
-        delete state.userTypes[key];
-        delete state.userLimits[key];
-        delete state.userLanguages[key];
+        const dropSet = new Set([key, ...(Array.isArray(body.rawKeys) ? body.rawKeys.map(normalizeUserKey) : [])]);
+        state.favUsers = state.favUsers.filter((x) => !dropSet.has(normalizeUserKey(x)));
+        state.pausedChats = state.pausedChats.filter((x) => !dropSet.has(normalizeUserKey(x)));
+        state.whitelistedChats = state.whitelistedChats.filter((x) => !dropSet.has(normalizeUserKey(x)));
+        for (const k of dropSet) {
+          delete state.userTypes[k];
+          delete state.userLimits[k];
+          delete state.userLanguages[k];
+        }
       } else {
         if (body.isFav !== undefined) {
           state.favUsers = state.favUsers.filter((x) => x !== key);
@@ -553,12 +652,99 @@ async function handleApiRequest(req, res, reqUrl) {
       }
 
       await saveBotState(state, accountId);
+      const contactMeta = await resolveContactsMeta(state, session, accountId);
       sendJson(req, res, 200, {
         ok: true,
         accountId,
         key,
+        contactMeta,
         state: { ...state, warnImageBase64: undefined },
       });
+      return;
+    }
+
+    if (sub === "/characters" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const name = String(body.name || "").trim();
+      const personality = String(body.personality || "").trim();
+      if (!name || !personality) {
+        sendJson(req, res, 400, { error: "Character name and personality are required" });
+        return;
+      }
+      const { state } = await getLiveOrStoredState(accountId);
+      state.characters = mergeBuiltinCharacters(state.characters);
+      const charId =
+        String(body.id || "").trim() ||
+        `char_${name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}_${Date.now().toString(36)}`;
+      const idx = state.characters.findIndex((c) => c.id === charId);
+      const record = {
+        id: charId,
+        name,
+        title: String(body.title || "Custom Character").trim(),
+        tagline: String(body.tagline || "").trim(),
+        personality,
+        warnMessage: String(body.warnMessage || "").trim(),
+        warnImageUrl: String(body.warnImageUrl || "").trim(),
+        isBuiltin: idx >= 0 ? Boolean(state.characters[idx].isBuiltin) : false,
+      };
+      if (idx >= 0) {
+        state.characters[idx] = record;
+      } else {
+        state.characters.push(record);
+      }
+      if (state.activeCharacterId === charId) {
+        state.customPersona = record.personality;
+        state.warnMessage = record.warnMessage || null;
+        if (record.warnImageUrl) {
+          state.warnImageUrl = record.warnImageUrl;
+          state.warnImageBase64 = null;
+        }
+      }
+      await saveBotState(state, accountId);
+      sendJson(req, res, 200, { ok: true, character: record, state: { ...state, warnImageBase64: undefined } });
+      return;
+    }
+
+    if (sub === "/characters/activate" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      const charId = String(body.id || "").trim();
+      const { state } = await getLiveOrStoredState(accountId);
+      state.characters = mergeBuiltinCharacters(state.characters);
+      const found = state.characters.find((c) => c.id === charId);
+      if (!found) {
+        sendJson(req, res, 404, { error: "Character not found" });
+        return;
+      }
+      state.activeCharacterId = found.id;
+      state.customPersona = found.personality || null;
+      state.warnMessage = found.warnMessage || null;
+      state.warnImageUrl = found.warnImageUrl || null;
+      state.warnImageBase64 = null;
+      await saveBotState(state, accountId);
+      sendJson(req, res, 200, { ok: true, activeCharacterId: found.id, state: { ...state, warnImageBase64: undefined } });
+      return;
+    }
+
+    if (sub === "/characters" && req.method === "DELETE") {
+      const body = await readJsonBody(req);
+      const charId = String(body.id || "").trim();
+      const { state } = await getLiveOrStoredState(accountId);
+      state.characters = mergeBuiltinCharacters(state.characters);
+      const target = state.characters.find((c) => c.id === charId);
+      if (!target) {
+        sendJson(req, res, 404, { error: "Character not found" });
+        return;
+      }
+      if (target.isBuiltin) {
+        sendJson(req, res, 400, { error: "Built-in characters cannot be deleted (you can edit them)" });
+        return;
+      }
+      state.characters = state.characters.filter((c) => c.id !== charId);
+      if (state.activeCharacterId === charId) {
+        state.activeCharacterId = "yuna";
+      }
+      await saveBotState(state, accountId);
+      sendJson(req, res, 200, { ok: true, state: { ...state, warnImageBase64: undefined } });
       return;
     }
 

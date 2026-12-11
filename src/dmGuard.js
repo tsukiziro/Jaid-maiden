@@ -24,6 +24,7 @@ import {
 } from "./config.js";
 import { addHistory, extractFlags, generateAiReply } from "./ai.js";
 import { getStickerBuffer, listStickerTags } from "./db.js";
+import { getActiveCharacter } from "./characters.js";
 import { fetchImageBuffer } from "./media.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -228,9 +229,13 @@ export class DmGuard {
   }
 
   getWarnMessage(state, ownerName, userLanguage = "english") {
+    const { character: activeChar, botName } = getActiveCharacter(state, BOT_NAME);
     const template =
-      state.warnMessage || WARN_TEMPLATES_BY_LANG[userLanguage] || WARN_TEMPLATES_BY_LANG.english;
-    return template.replaceAll("{owner}", ownerName).replaceAll("{botName}", BOT_NAME);
+      state.warnMessage ||
+      activeChar?.warnMessage ||
+      WARN_TEMPLATES_BY_LANG[userLanguage] ||
+      WARN_TEMPLATES_BY_LANG.english;
+    return template.replaceAll("{owner}", ownerName).replaceAll("{botName}", botName);
   }
 
   async getWarnImageBuffer(state) {
@@ -240,7 +245,8 @@ export class DmGuard {
       } catch {}
     }
 
-    const raw = state.warnImageUrl || START_IMAGE_URL;
+    const { character: activeChar } = getActiveCharacter(state, BOT_NAME);
+    const raw = state.warnImageUrl || activeChar?.warnImageUrl || START_IMAGE_URL;
     if (raw) {
       const urls = String(raw)
         .split(",")
