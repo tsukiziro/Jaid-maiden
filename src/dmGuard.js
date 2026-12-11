@@ -190,8 +190,8 @@ export class DmGuard {
       state.userLanguages?.[key] ||
       state.defaultLanguage ||
       ALLOWED_LANGUAGES[DEFAULT_LANGUAGE] ||
-      "english";
-    return ALLOWED_LANGUAGES[String(raw).toLowerCase()] || "english";
+      "auto";
+    return ALLOWED_LANGUAGES[String(raw).toLowerCase()] || "auto";
   }
 
   isFavoriteUser(jid, state) {

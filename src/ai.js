@@ -17,6 +17,7 @@ import {
   MAX_CACHED_CHATS,
   MAX_HISTORY,
   RUDE_REGEX,
+  TIMEZONE,
   URGENT_REGEX,
   USER_TYPE_MODES,
 } from "./config.js";
@@ -150,6 +151,18 @@ export function buildSystemPrompt({
       "- If the user is being rude, abusive, or insulting, append `[RUDE]`.\n" +
       "- If the user initiates dirty, sexual, explicit, or NSFW talk, append `[DIRTY]`.";
   }
+
+  const nowLabel = new Intl.DateTimeFormat("en-IN", {
+    timeZone: TIMEZONE || "Asia/Kolkata",
+    weekday: "long",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  }).format(new Date());
+  prompt += `\nCURRENT LIVE DATE & TIME (${TIMEZONE || "Asia/Kolkata"}): ${nowLabel}. Always use this exact live date/time if asked!`;
 
   if (stickerTags.length > 0) {
     prompt += `\nAVAILABLE STICKER TAGS: ${stickerTags.join(", ")}. Include [STICKER: <tag>] only if appropriate.`;
@@ -320,19 +333,18 @@ export async function generateAiReply({
   }
 
   let activityContext = "";
-  if (
-    isSelfChat &&
-    /\b(aaj|kal|today|yesterday|msg|msgs|message|messages|kaha|kidhar|kisne|kaun|who|group|groups|summary|inbox|recap)\b/i.test(
-      userMessage
-    )
-  ) {
-    const dayFilter = /\byesterday|kal\b/i.test(userMessage) && !/\btoday|aaj\b/i.test(userMessage)
+  if (isSelfChat) {
+    const wantsFullDigest =
+      /\b(aaj|aj|kal|today|yesterday|msg|msgs|message|messages|kaha|kidhar|kisne|kisko|kaun|kon|who|group|groups|summary|inbox|recap|missed|kisi)\b/i.test(
+        userMessage
+      );
+    const dayFilter = /\byesterday|kal\b/i.test(userMessage) && !/\btoday|aaj|aj\b/i.test(userMessage)
       ? "yesterday"
-      : /\btoday|aaj\b/i.test(userMessage) && !/\byesterday|kal\b/i.test(userMessage)
+      : /\btoday|aaj|aj\b/i.test(userMessage) && !/\byesterday|kal\b/i.test(userMessage)
       ? "today"
       : "both";
-    const digest = formatActivityContextForAi(accountId, dayFilter);
-    activityContext = `\n\n[Master's WhatsApp Activity (${dayFilter.toUpperCase()} ONLY — use ONLY this real data, never invent senders/numbers)]:\n${digest}`;
+    const digest = formatActivityContextForAi(accountId, wantsFullDigest ? dayFilter : "today");
+    activityContext = `\n\n[Master's Real WhatsApp Inbox Activity (${(wantsFullDigest ? dayFilter : "today").toUpperCase()} — ONLY use this ground-truth data, NEVER say "nobody messaged" if senders are listed below)]:\n${digest}`;
   }
 
   const finalUserPrompt = `${userMessage}${webContext}${activityContext}`;

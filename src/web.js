@@ -686,6 +686,8 @@ async function handleApiRequest(req, res, reqUrl) {
         warnMessage: String(body.warnMessage || "").trim(),
         warnImageUrl: String(body.warnImageUrl || "").trim(),
         isBuiltin: idx >= 0 ? Boolean(state.characters[idx].isBuiltin) : false,
+        userEdited: true,
+        presetVersion: 2,
       };
       if (idx >= 0) {
         state.characters[idx] = record;

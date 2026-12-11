@@ -68,8 +68,44 @@ function extractIncomingText(msg) {
     m.imageMessage?.caption ||
     m.videoMessage?.caption ||
     m.documentMessage?.caption ||
+    m.documentWithCaptionMessage?.message?.documentMessage?.caption ||
     ""
   ).trim();
+}
+
+function describeMediaMetadata(msg) {
+  const m = msg.message;
+  if (!m) return "";
+  if (m.imageMessage) {
+    const cap = m.imageMessage.caption?.trim();
+    return cap ? `[Sent a photo with caption: "${cap}"]` : "[Sent a photo]";
+  }
+  if (m.videoMessage) {
+    const cap = m.videoMessage.caption?.trim();
+    const kind = m.videoMessage.gifPlayback ? "GIF" : "video";
+    const secs = m.videoMessage.seconds ? ` (${m.videoMessage.seconds}s)` : "";
+    return cap ? `[Sent a ${kind}${secs}: "${cap}"]` : `[Sent a ${kind}${secs}]`;
+  }
+  const doc = m.documentMessage || m.documentWithCaptionMessage?.message?.documentMessage;
+  if (doc) {
+    const fname = doc.fileName || "unknown_file";
+    const mime = doc.mimetype || "";
+    const isApk = /\.apk$/i.test(fname) || mime.includes("android.package-archive");
+    const cap = doc.caption?.trim();
+    const kind = isApk ? "an APK app file" : "a file/document";
+    return `[Sent ${kind}: "${fname}"${mime ? ` (${mime})` : ""}${cap ? ` — caption: "${cap}"` : ""}]`;
+  }
+  if (m.stickerMessage) {
+    return "[Sent a sticker]";
+  }
+  if (m.contactMessage || m.contactsArrayMessage) {
+    const name = m.contactMessage?.displayName || "a contact";
+    return `[Shared contact: ${name}]`;
+  }
+  if (m.locationMessage || m.liveLocationMessage) {
+    return "[Shared a location]";
+  }
+  return "";
 }
 
 function isDirectChat(jid) {
@@ -357,8 +393,8 @@ class AccountManager {
                 }
               }
 
-              if (!text && msg.message?.stickerMessage) {
-                text = "[Sent a sticker]";
+              if (!text) {
+                text = describeMediaMetadata(msg);
               }
 
               if (msg.key.fromMe) {
@@ -388,6 +424,10 @@ class AccountManager {
                   }
                   logInfo(`[SelfChat:${accountId}] Received message (${text.length} chars)`);
                   await sock.sendPresenceUpdate("composing", chatId).catch(() => {});
+                  const wantsSearch =
+                    /\b(news|latest|today|weather|score|price|rate|who is|who won|what happened|current|live|match|ipl|btc|bitcoin|gold|update|trending)\b/i.test(
+                      text
+                    );
                   const aiRes = await generateAiReply({
                     accountId,
                     chatId,
@@ -395,6 +435,7 @@ class AccountManager {
                     ownerName,
                     state,
                     isSelfChat: true,
+                    useWebSearch: wantsSearch,
                   });
                   await sendSafe(chatId, { text: aiRes.text }, { quoted: msg });
                   await sock.sendPresenceUpdate("paused", chatId).catch(() => {});
