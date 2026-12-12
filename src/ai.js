@@ -13,6 +13,7 @@ import {
   GEMINI_API_KEY,
   GROQ_API_KEY,
   HUMAN_DM_CORE_RULES,
+  HUMAN_FAV_VIP_RULES,
   LANGUAGE_INSTRUCTIONS,
   MAX_CACHED_CHATS,
   MAX_HISTORY,
@@ -99,10 +100,12 @@ export function buildSystemPrompt({
   const { character: activeChar, botName } = getActiveCharacter(state, BOT_NAME);
   let prompt;
   if (isSelfChat) {
-    prompt = DEFAULT_SELF_SYSTEM_PROMPT.replaceAll("{owner}", ownerName).replaceAll(
-      "{botName}",
-      botName
-    );
+    const charFlavor = activeChar?.personality
+      ? `\nYOUR CHARACTER PERSONALITY (${botName}):\n${activeChar.personality.replaceAll("{owner}", ownerName).replaceAll("{botName}", botName)}`
+      : "";
+    prompt =
+      DEFAULT_SELF_SYSTEM_PROMPT.replaceAll("{owner}", ownerName).replaceAll("{botName}", botName) +
+      charFlavor;
   } else if (userType && userType.toLowerCase() !== "maid") {
     const preset = USER_TYPE_MODES[userType.toLowerCase()];
     const modeInstruction = (preset || userType)
@@ -125,15 +128,18 @@ export function buildSystemPrompt({
   }
 
   if (!isSelfChat && (!userType || userType.toLowerCase() !== "full")) {
-    prompt += `\n${HUMAN_DM_CORE_RULES.replaceAll("{owner}", ownerName)}`;
+    if (isFavUser) {
+      prompt += `\n${HUMAN_FAV_VIP_RULES.replaceAll("{owner}", ownerName)}`;
+    } else {
+      prompt += `\n${HUMAN_DM_CORE_RULES.replaceAll("{owner}", ownerName)}`;
+    }
   }
 
   if (!isSelfChat && isFavUser) {
     prompt +=
-      `\nSPECIAL VIP / FAVOURITE USER: This contact is one of ${ownerName}'s FAVOURITE people! ` +
-      `Override any suspicion or strictness—greet them noticeably warmer, sweeter, and happier than ordinary contacts ` +
-      `(e.g. "heyy! ${ownerName} bas 10-20 min me aayenge, aapka message dekh ke wo khush honge 💕 bataiye kya baat thi?"), ` +
-      `while still keeping it 1-2 short lines and about ${ownerName}.`;
+      `\nSPECIAL FAVOURITE VIP: This person is someone ${ownerName} really loves/cherishes! ` +
+      `Talk to them warmly, sweetly, and naturally according to their vibe — do NOT keep saying "${ownerName} is away, what do you want?" on every message. ` +
+      `Only mention ${ownerName} is not around IF they actually ask where ${ownerName} is.`;
   }
 
   if (state.afkReason) {

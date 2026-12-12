@@ -381,9 +381,11 @@ export class DmGuard {
     const extraNote =
       userType === "full"
         ? `Reply count: ${entry.handledCount}/${limitLabel}.`
+        : isFavUser
+        ? `Reply count: ${entry.handledCount}/${limitLabel}. This is ${ownerName}'s FAVOURITE VIP person — reply warmly and naturally in 1–2 short lines matching what ${senderName} said! Only mention ${ownerName} is away if they ask where ${ownerName} is.`
         : userType === "maid" || userType === "strict"
-        ? `Reply count: ${entry.handledCount}/${limitLabel}. Keep it super short (1-2 lines max, ~12-25 words).${isFavUser ? ` This is ${ownerName}'s FAVOURITE person — be extra warm & welcoming!` : ""} React briefly to what ${senderName} wrote, mention ${ownerName} is away (~10-20 mins) and ask why they messaged.${warnHint} NEVER explain study/coding topics.`
-        : `Reply count: ${entry.handledCount}/${limitLabel}. Keep it super short (1-2 lines max, ~10-20 words).${isFavUser ? ` This is ${ownerName}'s FAVOURITE person — treat them warmly!` : ""} Casual talk about ${ownerName} only — NEVER explain study/marketing/coding topics.`;
+        ? `Reply count: ${entry.handledCount}/${limitLabel}. Keep it super short (1-2 lines max, ~12-25 words). React briefly to what ${senderName} wrote, mention ${ownerName} is away (~10-20 mins) and ask why they messaged.${warnHint} NEVER explain study/coding topics.`
+        : `Reply count: ${entry.handledCount}/${limitLabel}. Keep it super short (1-2 lines max, ~10-20 words). Stay in character — NEVER explain study/marketing/coding topics.`;
 
     const aiRes = await generateAiReply({
       accountId: this.accountId,
